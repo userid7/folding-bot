@@ -1,0 +1,7 @@
+.venv*/
+__pycache__/
+MUJOCO_LOG.TXT
+# generated: logs, datasets, renders (journal images are copied into docs/journal/img)
+spike/out/
+# cloned by the setup steps in spike/README.md
+spike/third_party/
