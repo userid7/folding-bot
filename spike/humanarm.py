@@ -3,7 +3,7 @@ H5: shoulder turn + swing forward, elbow, wrist bend, wrist roll (5 joints, like
 H6: shoulder swing forward + sideways + upper-arm twist, elbow, wrist bend, wrist roll (6 joints, like a person).
 Motors sit at the shoulder and drive the elbow by belt, so the links carry only tubes, the elbow pulley and the hand.
 Usage: humanarm.py            sweep shoulder height x link length, print reach / lift / torque
-       humanarm.py render CFG H L [CFG H L ...]   pictures with a 60 cm garment -> out/humanarm_design.png"""
+       humanarm.py render CFG H L [CFG H L ...] [waist]   pictures with a 60 cm garment -> out/humanarm_*.png"""
 import itertools
 import sys
 
@@ -51,6 +51,18 @@ def arm_model(cfg, L1, L2):
         f'<mujoco><compiler angle="degree"/><worldbody>{arm_xml(cfg, L1, L2, "a")}</worldbody></mujoco>')
 
 
+PIVOT_X = SX - 0.06  # waist: hinge where the column meets the table top, tilting column, bar, head and both arms forward
+WAIST_MAX = 35       # degrees of forward lean
+
+
+def waist_model(cfg, L, H):
+    """Arm on a leaning torso: joint 0 is the waist (model origin = the pivot), then the arm's own joints."""
+    return mujoco.MjModel.from_xml_string(f'''<mujoco><compiler angle="degree"/><worldbody>
+      <body name="torso"><joint name="a/waist" axis="0 1 0" range="0 {WAIST_MAX}"/>
+        <geom type="sphere" size=".01" mass="1"/>
+        <body pos="{SX - PIVOT_X} {SY} {H}">{arm_xml(cfg, L, L, "a")}</body></body></worldbody></mujoco>''')
+
+
 def evaluate(cfg, H, L, rng):
     m = arm_model(cfg, L, L)
     nj = m.njnt
@@ -83,14 +95,15 @@ def pose(m, target, rng):
 GARMENT = 0.60  # side of the square garment in the pictures, near edge 5 cm in front of the shoulders
 
 
-def render(designs):
+def render(designs, waist=False):
     from PIL import Image, ImageDraw  # noqa: PLC0415
     rng = np.random.default_rng(1)
     gx = SX + 0.05 + GARMENT / 2
-    targets = {"reach far corner": (gx + GARMENT / 2 - .03, GARMENT / 2 - .03, 0.01), "lift near edge": (SX + .08, .15, "max")}
+    targets = {"reach far corner": (gx + GARMENT / 2 - .03, GARMENT / 2 - .03, 0.01), "hold 30 cm over the middle": (gx, .15, 0.30)}
     rows = []
     for cfg, H, L in designs:
-        m1 = arm_model(cfg, L, L)
+        m1 = waist_model(cfg, L, H) if waist else arm_model(cfg, L, L)
+        o = np.array([PIVOT_X, 0, 0]) if waist else np.array([SX, SY, H])  # m1's origin in the world
         nj = m1.njnt
         scene = f'''<mujoco><compiler angle="degree"/>
           <visual><headlight diffuse=".5 .5 .5" ambient=".35 .35 .35"/></visual>
@@ -98,11 +111,15 @@ def render(designs):
             <geom type="plane" size="3 3 .1" pos="0 0 -.75" rgba=".5 .45 .4 1"/>
             <geom type="box" size=".5 .5 .02" pos="{SX + .52} 0 -.02" rgba=".75 .6 .4 1"/>
             <geom type="box" size="{GARMENT / 2} {GARMENT / 2} .002" pos="{gx} 0 .002" rgba=".2 .4 .8 1"/>
-            <geom type="capsule" fromto="{SX - .06} 0 -.75 {SX - .06} 0 {H + .2}" size=".025" rgba=".9 .9 .9 1"/>
-            <geom type="box" size=".03 {SY + .03} .02" pos="{SX - .03} 0 {H + .04}" rgba=".6 .6 .62 1"/>
-            <geom type="box" size=".03 .08 .025" pos="{SX - .02} 0 {H + .22}" rgba=".15 .15 .17 1"/>
-            <body pos="{SX} {SY} {H}">{arm_xml(cfg, L, L, "L")}</body>
-            <body pos="{SX} {-SY} {H}">{arm_xml(cfg, L, L, "R", mirror=True)}</body>
+            <geom type="capsule" fromto="{PIVOT_X} 0 -.75 {PIVOT_X} 0 0" size=".025" rgba=".9 .9 .9 1"/>
+            <body pos="{PIVOT_X} 0 0">{'<joint name="waist" axis="0 1 0" range="0 90"/>' if waist else ""}
+              <geom type="sphere" size=".035" rgba=".2 .2 .22 1"/>
+              <geom type="capsule" fromto="0 0 0 0 0 {H + .2}" size=".025" rgba=".9 .9 .9 1"/>
+              <geom type="box" size=".03 {SY + .03} .02" pos=".03 0 {H + .04}" rgba=".6 .6 .62 1"/>
+              <geom type="box" size=".03 .08 .025" pos=".04 0 {H + .22}" rgba=".15 .15 .17 1"/>
+              <body pos="{SX - PIVOT_X} {SY} {H}">{arm_xml(cfg, L, L, "L")}</body>
+              <body pos="{SX - PIVOT_X} {-SY} {H}">{arm_xml(cfg, L, L, "R", mirror=True)}</body>
+            </body>
           </worldbody></mujoco>'''
         m = mujoco.MjModel.from_xml_string(scene)
         d = mujoco.MjData(m)
@@ -112,28 +129,30 @@ def render(designs):
         cam.distance, cam.azimuth, cam.elevation = 1.9, 135, -20
         tiles = []
         for label, (x, y, z) in targets.items():
-            q = pose(m1, (x - SX, y - SY, z if z == "max" else z - H), rng)
+            q = pose(m1, (x - o[0], y - o[1], z if z == "max" else z - o[2]), rng)
             d.qpos[:] = 0
-            if q is not None:
-                d.qpos[:nj], d.qpos[nj:2 * nj] = q, q
+            if q is not None:  # waist (shared) first, then the left arm, then the mirrored right arm
+                w = int(waist)
+                d.qpos[:w], d.qpos[w:nj], d.qpos[nj:2 * nj - w] = q[:w], q[w:], q[w:]
+                label += f", lean {np.degrees(q[0]):.0f} deg" if waist else ""
             mujoco.mj_forward(m, d)
             r.update_scene(d, camera=cam)
             im = Image.fromarray(r.render())
-            ImageDraw.Draw(im).text((8, 8), f"{cfg}: shoulders {H * 100:.0f} cm up, links {L * 100:.0f} cm - {label}"
+            ImageDraw.Draw(im).text((8, 8), f"{cfg}{' + waist' if waist else ''}: shoulders {H * 100:.0f} cm up, links {L * 100:.0f} cm - {label}"
                                     + ("" if q is not None else " (NOT REACHABLE)"), fill=(255, 255, 255))
             tiles.append(np.asarray(im))
         r.close()
         rows.append(np.hstack(tiles))
     T.OUT.mkdir(exist_ok=True)
-    out = T.OUT / "humanarm_design.png"
+    out = T.OUT / ("humanarm_waist.png" if waist else "humanarm_design.png")
     Image.fromarray(np.vstack(rows)).save(out)
     print("saved", out)
 
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["render"]:
-        a = sys.argv[2:]
-        render([(a[i], float(a[i + 1]), float(a[i + 2])) for i in range(0, len(a), 3)])
+        a = [x for x in sys.argv[2:] if x != "waist"]
+        render([(a[i], float(a[i + 1]), float(a[i + 2])) for i in range(0, len(a), 3)], "waist" in sys.argv)
         sys.exit()
     from multiprocessing import Pool
     designs = list(itertools.product(("H5", "H6"), (0.35, 0.45, 0.55), (0.20, 0.25, 0.30)))

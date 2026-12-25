@@ -56,7 +56,7 @@ def ik(m, d, site, target, down, q0, iters=150, w=0.1):
     return None
 
 
-def coverage(m, site, base, R, rng, nj=5, restarts=8, half=0.15):
+def coverage(m, site, base, R, rng, nj=5, restarts=8, half=0.15, grids=False):
     """Fingers-down reach over the left arm's half of the towel, by IK per 3 cm cell: (fraction reached, median lift
     near edge, median lift far edge). Lift = the highest the fingertip gets over the cell, pointing down (1 cm steps).
     base and R place the model's origin in the world. Poses with any body origin below the board are rejected."""
@@ -88,6 +88,8 @@ def coverage(m, site, base, R, rng, nj=5, restarts=8, half=0.15):
             q2 = solve(np.array([x, y, z]), q)
             z_ok, z_bad, q = (z, z_bad, q2) if q2 is not None else (z_ok, z, q)
         lift[i, j] = z_ok
+    if grids:  # per-cell results: cell x and y coordinates, reached, lift
+        return xs, ys, reach, lift
     return reach.mean(), np.median(lift[:2][reach[:2]]) if reach[:2].any() else 0, \
         np.median(lift[-2:][reach[-2:]]) if reach[-2:].any() else 0
 
