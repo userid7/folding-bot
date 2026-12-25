@@ -9,6 +9,8 @@ py -3.12 -m venv .venv   # LeRobot 0.7.1 does not run on Python 3.14
 .\.venv\Scripts\python -m pip install mujoco numpy pillow opencv-python
 git clone --depth 1 --filter=blob:none --sparse https://github.com/google-deepmind/mujoco_menagerie spike/third_party/menagerie
 cd spike/third_party/menagerie; git sparse-checkout set robotstudio_so101
+# optional, for layout_test.py with ARM=so102 (Robonine SO-ARM102, commit 1e17154):
+git clone --depth 1 https://github.com/roboninecom/SO-ARM102 spike/third_party/so102
 ```
 
 Commands are listed at the top of [towel.py](towel.py) (`speed`, `render`, `grasp`, `view`, `watch`, `stereo`), plus [reach.py](reach.py).

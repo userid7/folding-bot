@@ -2,6 +2,7 @@
 forward by `pitch`, with upper arm and forearm scaled by `s`, how much of the towel can the fingertip reach pointing
 down, and how high can it lift above it? Usage: layout_test.py"""
 import itertools
+import os
 
 import mujoco
 import numpy as np
@@ -11,7 +12,13 @@ import towel as T
 N = 120_000                      # random joint samples per design
 TILT = np.cos(np.radians(30))    # fingers within 30 deg of straight down
 CELL = 0.03                      # towel grid, 3 cm cells
-SERVO_NM = 1.9                   # STS3215 stall torque, 19.5 kg.cm at 7.4 V (12 V version: ~2.9 N.m)
+# arm model, its fingertip site, and the shoulder servo's stall torque. SO-101: STS3215 at 7.4 V (12 V: ~2.9 N.m);
+# SO-ARM102 (Robonine, third_party/so102): STS3250 at 12 V, its MJCF forcerange
+ARM = os.environ.get("ARM", "so101")
+XML, SITE, SERVO_NM = {
+    "so101": (T.SO101, "gripperframe", 1.9),
+    "so102": (T.HERE / "third_party/so102/simulation/mjcf/so_arm_102.xml", "gripper_tip", 4.9),
+}[ARM]
 
 
 def scale_links(spec, s):
@@ -21,7 +28,7 @@ def scale_links(spec, s):
 
 
 def arm_model(s):
-    spec = mujoco.MjSpec.from_file(str(T.SO101))
+    spec = mujoco.MjSpec.from_file(str(XML))
     scale_links(spec, s)
     return spec.compile()
 
@@ -29,7 +36,7 @@ def arm_model(s):
 def design(h, pitch_deg, s, rng, hang=False):
     m = arm_model(s)
     d = mujoco.MjData(m)
-    site = m.site("gripperframe").id
+    site = m.site(SITE).id
     lo, hi = m.jnt_range[:5, 0], m.jnt_range[:5, 1]
     # base frame in the world: at (ARM_X, ARM_Y, h), pitched forward about y (positive = tipping toward +x, the board)
     c, sn = np.cos(np.radians(pitch_deg)), np.sin(np.radians(pitch_deg))
