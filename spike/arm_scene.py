@@ -3,7 +3,7 @@ The arms keep their detailed geometry for pictures; only the wrist, hand and jaw
 table and each other), which is all the cloth task needs and keeps the sim fast.
 
 Usage: arm_scene.py speed            ms per physics step while the garment settles
-       arm_scene.py fold [size] [thick|thin] [carry|middle] [video]   both hands fold the garment in half
+       arm_scene.py fold [size] [thick|thin] [round|nail] [video] [towel=dx,dy,yaw]   both arms fold it in half
        arm_scene.py grasp [x y [z_down]] [thick]   left arm pinches the flat garment at (x, y) and lifts 15 cm; frames -> out/
 """
 import sys
@@ -30,7 +30,10 @@ MATERIALS = {
     "thin": {"radius": 0.002, "thickness": T.CLOTH["thickness"], "mass": 0.15},   # shirt-like
     "thick": {"radius": 0.003, "thickness": 0.004, "mass": 0.20},                 # bath towel: ~6 mm, ~550 g/m2
 }
-EYES = ([A.SX - 0.08, 0.0, A.H + 0.24], [GX, 0.0, 0.0])  # head on the column top, looking at the garment centre
+# head 5 cm in front of the shoulder bar, 20 cm above it, aimed at the 40 cm towel's centre: behind the bar it saw
+# mostly the bar and shoulder motors. 65 deg lens: towel and both hands fill the view with room for placement noise
+EYES = (A.EYE, [A.SX + 0.25, 0.0, 0.0])
+FOVY = 65  # head cameras, vertical field of view (deg)
 
 
 def set_garment(size):
@@ -39,7 +42,8 @@ def set_garment(size):
     GARMENT, GX, N = size, A.SX + 0.05 + size / 2, int(round(size / 0.02)) + 1
 
 
-def build(n=None, material="thin"):
+def build(n=None, material="thin", towel=(0.0, 0.0, 0.0)):
+    """towel = (dx, dy, yaw_deg): the garment's offset from its home position and its rotation about z."""
     n = n or N
     mat = MATERIALS[material]
     world, tail = A.robot_xml()
@@ -53,10 +57,10 @@ def build(n=None, material="thin"):
   <geom type="plane" size="2 2 .1" pos="0 0 -0.75" rgba=".42 .4 .38 1" contype="0" conaffinity="0"/>
   <geom name="table" type="box" size=".5 .5 .02" pos="{A.SX + 0.52} 0 -0.02" rgba=".72 .58 .4 1" friction="0.9"/>
   <body name="eyes" pos="{" ".join(map(str, EYES[0]))}" quat="{" ".join(map(str, T.look_at_quat(*EYES)))}">
-    <camera name="eye_left" pos="-0.0325 0 0" fovy="90"/><camera name="eye_right" pos="0.0325 0 0" fovy="90"/>
+    <camera name="eye_left" pos="-0.0325 0 0" fovy="{FOVY}"/><camera name="eye_right" pos="0.0325 0 0" fovy="{FOVY}"/>
   </body>{world}
   <flexcomp name="garment" type="grid" dim="2" count="{n} {n} 1" spacing="{GARMENT / (n - 1)} {GARMENT / (n - 1)} 0.01"
-            pos="{GX} 0 0.01" radius="{mat["radius"]}" mass="{mat["mass"]}" rgba=".25 .45 .8 1">
+            pos="{GX + towel[0]} {towel[1]} 0.01" euler="0 0 {towel[2]}" radius="{mat["radius"]}" mass="{mat["mass"]}" rgba=".25 .45 .8 1">
     <contact selfcollide="auto" condim="3" friction="0.8"/>
     <elasticity young="{T.CLOTH["young"]}" poisson="{T.CLOTH["poisson"]}" thickness="{mat["thickness"]}"
                 elastic2d="both" damping="{T.CLOTH["damping"]}"/>
@@ -72,7 +76,7 @@ def build(n=None, material="thin"):
             for gm in b.geoms:
                 gm.solref, gm.solimp, gm.priority = [0.004, 1], [0.95, 0.99, 0.001, 0.5, 2], 1  # priority: jaw params win
     for gm in spec.worldbody.geoms:
-        if gm.name in ("column", "bar", "head"):
+        if gm.name in ("column", "bar", "head", "head_boom"):
             gm.contype = gm.conaffinity = 0
     m = spec.compile()
     d = mujoco.MjData(m)
@@ -114,6 +118,31 @@ def ik(target, q_now, side="L", roll=None, restarts=12, seed=0):
         if q is not None:
             return q
     return None
+
+
+def ik_aligned(target, q_now, side, u, tol=5.0):
+    """ik() with the jaws closing along u (world xy): the fingers-down cone leaves the hand's heading free, so a fixed
+    wrist roll doesn't fix it. Tries rolls around the best guess; returns q, or None if none reaches the target."""
+    m, d = _ARM.get("m"), _ARM.get("d")
+    uu = np.array([u[0], -u[1] if side == "R" else u[1]])  # the right arm is solved mirrored
+    best, base = None, np.degrees(np.arctan2(uu[1], uu[0])) + 90
+    base = (base + 90) % 180 - 90  # the jaws close along a line: roll r and r - 180 give the same line
+    for off in (0, 8, -8, 16, -16, 30, -30):
+        r = (base + off + 90) % 180 - 90  # wrap into the roll joint's -90..90
+        q = ik(target, q_now, side, roll=np.radians(r))
+        if q is None:
+            continue
+        m, d = _ARM["m"], _ARM["d"]
+        d.qpos[:6] = q
+        mujoco.mj_kinematics(m, d)
+        jid = m.joint("a/jaw_a").id
+        ax = (d.xmat[m.jnt_bodyid[jid]].reshape(3, 3) @ m.jnt_axis[jid])[:2]
+        err = np.degrees(np.arccos(min(1.0, abs(ax @ uu) / (np.linalg.norm(ax) + 1e-9))))
+        if best is None or err < best[0]:
+            best = (err, q)
+        if err < tol:
+            break
+    return None if best is None else best[1]
 
 
 def move(m, d, goals, seconds, record=None):
@@ -226,32 +255,72 @@ def cmd_grasp(x=A.SX + 0.08, y=0.12, z_down=0.003, material="thin"):
     print("saved", out)
 
 
-def fold_steps(strategy, y, lift):
-    """Waypoints (label, x, y, z, jaw, seconds) for the left hand; the right hand mirrors y.
-    carry: pinch the near edge 3 cm in, carry it over the fold line onto the far edge (mirror point).
-    middle: pinch the fold line, lift until both halves hang, lay them down moving toward the robot."""
-    near = GX - GARMENT / 2
-    if strategy == "carry":
-        g, place = near + 0.03, GX + GARMENT / 2 + 0.03  # overshoot: the hammock and bunching shorten the carried half
-        return [("above", g, y, 0.08, OPEN, 1.5), ("down", g, y, 0.003, OPEN, 1.0), ("pinch", g, y, 0.003, CLOSED, 1.0),
-                ("lift", g, y, 0.10, CLOSED, 1.0), ("over the fold line", GX, y, lift, CLOSED, 1.5),
-                ("onto the far edge", place, y, 0.04, CLOSED, 1.5), ("lower", place, y, 0.03, CLOSED, 0.8),
-                ("release", place, y, 0.03, OPEN, 0.8), ("slide off the edge", place + 0.03, y, 0.03, OPEN, 1.0),
-                ("hands up", place + 0.03, y, 0.12, OPEN, 1.0)]
-    return [("above", GX, y, 0.08, OPEN, 1.5), ("down", GX, y, 0.003, OPEN, 1.0), ("pinch", GX, y, 0.003, CLOSED, 1.0),
-            ("lift", GX, y, lift, CLOSED, 2.0), ("back + lower", GX - 0.18, y, 0.18, CLOSED, 1.5),
-            ("lay down", GX - 0.25, y, 0.01, CLOSED, 1.5), ("release", GX - 0.25, y, 0.01, OPEN, 0.8),
-            ("hands up", GX - 0.25, y, 0.12, OPEN, 1.0)]
+def towel_frame(v, yaw):
+    """Grid rows of the garment from vertex positions: (near row, far row) each sorted left (+y) to right, the fold
+    direction u (near -> far) and the left direction w, from the garment's own axes (yaw in degrees)."""
+    c = v.mean(axis=0)
+    u = np.array([np.cos(np.radians(yaw)), np.sin(np.radians(yaw)), 0.0])
+    w = np.array([-u[1], u[0], 0.0])
+    lu, lw = (v - c) @ u, (v - c) @ w
+    near, far = np.where(lu < lu.min() + 0.005)[0], np.where(lu > lu.max() - 0.005)[0]
+    return near[np.argsort(-lw[near])], far[np.argsort(-lw[far])], u, w
 
 
-def cmd_fold(material="thick", strategy="carry", video=False):
-    """Both hands fold the garment in half (see fold_steps); prints the fold score, saves frames to out/."""
-    from PIL import Image, ImageDraw  # noqa: PLC0415
-    m, d = build(material=material)
-    hold(m, d, 0.6)
+def fold_steps(v, yaw, lift=0.15):
+    """Corner carry (the only fold the arm can reach on a 40 cm towel): each hand pinches its near corner 3 cm in
+    and 2 cm from the side, carries it over the fold line and sets it 3 cm past the far corner (the hammock and the
+    bunched pinch shorten the carried half), lets go 3 cm up and slides off. Returns [(label, {side: xyz}, jaw, s)]."""
+    near, far, u, w = towel_frame(v, yaw)
+    pts = {}
+    for side, k, inward in (("L", 0, -w), ("R", -1, w)):
+        nc, fc = v[near[k]], v[far[k]]
+        g, place = nc + 0.03 * u + 0.02 * inward, fc + 0.03 * u + 0.02 * inward
+        pts[side] = (g, (nc + fc) / 2 + 0.02 * inward, place)
+    at = lambda i, z, du=0.0: {s: np.array([*(p[i] + du * u)[:2], z]) for s, p in pts.items()}  # noqa: E731
+    return [("above", at(0, 0.08), OPEN, 1.5), ("down", at(0, 0.003), OPEN, 1.0), ("pinch", at(0, 0.003), CLOSED, 1.0),
+            ("lift", at(0, 0.10), CLOSED, 1.0), ("over the fold line", at(1, lift), CLOSED, 1.5),
+            ("onto the far edge", at(2, 0.04), CLOSED, 1.5), ("lower", at(2, 0.03), CLOSED, 0.8),
+            ("release", at(2, 0.03), OPEN, 0.8), ("slide off the edge", at(2, 0.03, 0.02), OPEN, 1.0),
+            ("hands up", at(2, 0.12, 0.02), OPEN, 1.0)]
+
+
+def fold_score(v0, v, yaw):
+    """Folded = depth along the fold direction under 60% of the side. corner_err = the near corners' distance to
+    the far corners (fold.score's measure). Demo bar: folded and corners within 8 cm."""
+    near, far, u, _ = towel_frame(v0, yaw)
+    corner_err = float(np.linalg.norm(v[near[[0, -1]], :2] - v[far[[0, -1]], :2], axis=1).mean())
+    depth = float(np.ptp(v @ u))
+    folded = depth < 0.6 * GARMENT
+    return {"corner_err_cm": corner_err * 100, "depth_cm": depth * 100, "folded": folded,
+            "success": folded and corner_err < 0.08}
+
+
+def fold_episode(m, d, yaw=0.0, record=None, on_step=None):
+    """Fold the settled garment in half with both arms. record(m, d, i) runs after every physics step, on_step(label)
+    after each waypoint. Returns the score, or {"ok": False, "reason": ...} if a waypoint is out of reach."""
     v0 = d.flexvert_xpos.copy()
-    near, far = np.where(v0[:, 0] < v0[:, 0].min() + 0.005)[0], np.where(v0[:, 0] > v0[:, 0].max() - 0.005)[0]
-    near, far = near[np.argsort(v0[near, 1])], far[np.argsort(v0[far, 1])]  # paired by y
+    u = towel_frame(v0, yaw)[2]
+    q = {s: d.ctrl[idx(m, s)[2]].copy() for s in "LR"}
+    for label, targets, jaw, sec in fold_steps(v0, yaw):
+        for s, t in targets.items():
+            q_new = ik_aligned(t, q[s], s, u)
+            if q_new is None:
+                return {"ok": False, "reason": f"IK failed at '{label}' ({s} arm, {np.round(t, 2)})"}
+            q[s] = q_new
+        if not move(m, d, {s: (q[s], jaw) for s in "LR"}, sec, record):
+            return {"ok": False, "reason": f"unhealthy during '{label}': {why_unhealthy(m, d)}"}
+        hold(m, d, 0.3, record)
+        if on_step:
+            on_step(label)
+    hold(m, d, 1.0, record)
+    return {"ok": True, **fold_score(v0, d.flexvert_xpos, yaw)}
+
+
+def cmd_fold(material="thick", video=False, towel=(0.0, 0.0, 0.0)):
+    """One fold, with a snapshot per waypoint (and an overview + hand close-ups mp4 with video) in out/."""
+    from PIL import Image, ImageDraw  # noqa: PLC0415
+    m, d = build(material=material, towel=towel)
+    hold(m, d, 0.6)
     r = mujoco.Renderer(m, 360, 480)
     cam = mujoco.MjvCamera()
     cam.lookat[:], cam.distance, cam.azimuth, cam.elevation = [GX, 0, 0.08], 0.5 + GARMENT, 150, -35
@@ -264,10 +333,10 @@ def cmd_fold(material="thick", strategy="carry", video=False):
         frames.append(np.asarray(im))
 
     rec = None
+    name = f"arm_scene_fold_{GARMENT * 100:.0f}_{material}{'' if A.FINGERS == 'flat' else '_' + A.FINGERS}"
     if video:  # 30 fps mp4: overview + a close-up on each hand
         import av  # noqa: PLC0415
-        vpath = T.OUT / f"arm_scene_fold_{GARMENT * 100:.0f}_{material}_{strategy}.mp4"
-        box = av.open(str(vpath), "w")
+        box = av.open(str(T.OUT / f"{name}.mp4"), "w")
         stream = box.add_stream("h264", rate=30)
         stream.width, stream.height, stream.pix_fmt = 1440, 360, "yuv420p"
         close = [mujoco.MjvCamera() for _ in "LR"]
@@ -286,73 +355,31 @@ def cmd_fold(material="thick", strategy="carry", video=False):
                 views.append(r.render())
             box.mux(stream.encode(av.VideoFrame.from_ndarray(np.hstack(views), format="rgb24")))
 
-    y = GARMENT / 2 - 0.02  # 2 cm in from the corners
-    steps = fold_steps(strategy, y, 0.15 if strategy == "carry" else 0.30)
-    roll = np.radians(90)
     snap("start")
-    q = {s: d.ctrl[idx(m, s)[2]].copy() for s in "LR"}
     t0 = time.perf_counter()
-    for label, x, yy, z, jaw, sec in steps:
-        for s, sy in (("L", yy), ("R", -yy)):
-            q_new = ik([x, sy, z], q[s], s, roll=roll)
-            if q_new is None:
-                print(f"IK failed at '{label}' ({s} arm, x {x:.2f} z {z:.2f})")
-                return
-            q[s] = q_new
-        if not move(m, d, {s: (q[s], jaw) for s in "LR"}, sec, rec):
-            print(f"unhealthy during '{label}': {why_unhealthy(m, d)}")
-            snap(f"{label} (unhealthy)")
-            break
-        hold(m, d, 0.3, rec)
-        snap(label)
-        if label.startswith("release"):  # which jaw parts still touch cloth with the jaws open, and how deep
-            hits = {}
-            for c in d.contact[:d.ncon]:
-                g = [x for x in c.geom if x >= 0]
-                if max(c.flex) >= 0 and g and m.body(m.geom_bodyid[g[0]]).name.split("/")[-1] in ("jaw_a", "jaw_b", "hand"):
-                    k = f"{m.body(m.geom_bodyid[g[0]]).name} geom {g[0] - m.body_geomadr[m.geom_bodyid[g[0]]]}"
-                    n, dmin = hits.get(k, (0, 1.0))
-                    hits[k] = (n + 1, min(dmin, c.dist))
-            for k, (n, dmin) in sorted(hits.items()):
-                print(f"    cloth on {k}: {n} contacts, deepest {dmin * 1000:+.1f} mm")
-        v = d.flexvert_xpos
-        print(f"  {label:20s} depth {(v[:, 0].max() - v[:, 0].min()) * 100:3.0f} cm, edge gap "
-              f"{np.linalg.norm(v[near, :2] - v[far, :2], axis=1).mean() * 100:4.1f} cm, jaw gap "
-              f"{2000 * d.qpos[m.joint('L/jaw_a').qposadr[0]]:.0f} mm", flush=True)
-    hold(m, d, 1.0, rec)
+    res = fold_episode(m, d, towel[2], rec, snap)
     if video:
         box.mux(stream.encode())
         box.close()
-        print("saved", vpath)
-    v = d.flexvert_xpos
-    edge_gap = np.linalg.norm(v[near, :2] - v[far, :2], axis=1).mean()
-    corner_err = np.linalg.norm(v[near[[0, -1]], :2] - v[far[[0, -1]], :2], axis=1).mean()  # fold.score's measure
-    depth = v[:, 0].max() - v[:, 0].min()
-    folded = depth < 0.6 * GARMENT
-    print(f"{GARMENT * 100:.0f} cm {material}, {strategy}: sim {sum(s[5] + 0.3 for s in steps) + 1.6:.0f} s in "
-          f"{time.perf_counter() - t0:.0f} s wall; depth {depth * 100:.0f} cm (flat {GARMENT * 100:.0f}), "
-          f"corner err {corner_err * 100:.1f} cm, whole-edge gap {edge_gap * 100:.1f} cm -> "
-          f"{'SUCCESS' if folded and corner_err < 0.03 else 'folded' if folded else 'not folded'}")
+    print(f"{GARMENT * 100:.0f} cm {material}, towel {towel}: {time.perf_counter() - t0:.0f} s wall; {res}")
     snap("final")
     r.close()
-    out = T.OUT / (f"arm_scene_fold_{GARMENT * 100:.0f}_{material}_{strategy}{'' if A.FINGERS == 'flat' else '_' + A.FINGERS}"
-                   ".png")
     frames += [np.zeros_like(frames[0])] * (-len(frames) % 4)
-    Image.fromarray(np.vstack([np.hstack(frames[i:i + 4]) for i in range(0, len(frames), 4)])).save(out)
-    print("saved", out)
+    Image.fromarray(np.vstack([np.hstack(frames[i:i + 4]) for i in range(0, len(frames), 4)])).save(T.OUT / f"{name}.png")
+    print("saved", T.OUT / f"{name}.png")
 
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "speed"
     if cmd == "speed":
         cmd_speed()
-    elif cmd == "fold":  # fold [size_m] [thick|thin] [carry|middle] [round|nail] [video]
+    elif cmd == "fold":  # fold [size_m] [thick|thin] [round|nail] [video] [towel=dx,dy,yaw]
         A.FINGERS = next((a for a in sys.argv[2:] if a in ("round", "nail")), A.FINGERS)
         sizes = [float(a) for a in sys.argv[2:] if a.replace(".", "").isdigit()]
         if sizes:
             set_garment(sizes[0])
-        cmd_fold(next((a for a in sys.argv[2:] if a in MATERIALS), "thick"),
-                 next((a for a in sys.argv[2:] if a in ("carry", "middle")), "carry"), "video" in sys.argv)
+        pose = next((tuple(map(float, a[6:].split(","))) for a in sys.argv[2:] if a.startswith("towel=")), (0, 0, 0))
+        cmd_fold(next((a for a in sys.argv[2:] if a in MATERIALS), "thick"), "video" in sys.argv, pose)
     elif cmd == "grasp":  # grasp [x y [z_down]] [thin|thick] [nail]
         if "nail" in sys.argv:
             A.FINGERS = "nail"

@@ -17,6 +17,7 @@ import numpy as np
 
 HERE = Path(__file__).parent
 SX, SY, H = -0.22, 0.20, 0.55  # shoulder (j1 axis) in the world: 40 cm apart, 55 cm above the table
+EYE = [SX + 0.05, 0.0, H + 0.20]  # stereo head centre: 5 cm in front of the shoulder bar, 20 cm above it
 L1, L2 = 0.30, 0.30            # j1 axis -> elbow axis, elbow axis -> wrist-bend axis
 
 # colours by part type
@@ -215,7 +216,8 @@ def robot_xml():
   <!-- stand: 2040 aluminium column and shoulder bar, head with a stereo camera -->
   <geom name="column" type="box" size=".02 .01 {(H + 0.95) / 2:.4f}" pos="{col_x} 0 {(H + 0.95) / 2 - 0.75:.4f}" rgba={ALU}/>
   <geom name="bar" type="box" size=".01 {SY + 0.09} .02" pos="{SX - 0.06} 0 {H + 0.075}" rgba={ALU}/>
-  <geom name="head" type="box" size=".02 .06 .016" pos="{col_x + 0.01} 0 {H + 0.24}" rgba=".1 .1 .12 1"/>
+  <geom name="head" type="box" size=".02 .06 .016" pos="{EYE[0] - 0.025} 0 {EYE[2]}" rgba=".1 .1 .12 1"/>
+  <geom name="head_boom" type="box" size="{(EYE[0] - 0.025 - col_x) / 2:.4f} .01 .01" pos="{(EYE[0] - 0.025 + col_x) / 2:.4f} 0 {EYE[2]}" rgba={ALU}/>
   <geom type="cylinder" fromto="{col_x + 0.03} .03 {H + 0.24} {col_x + 0.035} .03 {H + 0.24}" size=".007" rgba=".3 .3 .6 1"/>
   <geom type="cylinder" fromto="{col_x + 0.03} -.03 {H + 0.24} {col_x + 0.035} -.03 {H + 0.24}" size=".007" rgba=".3 .3 .6 1"/>
   <body name="L" pos="{SX} {SY} {H}">{arm("L")}</body>
