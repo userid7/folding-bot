@@ -14,16 +14,19 @@ Usage:
   python spike/fold.py watch [A|B|C]        # watch one fold in the viewer
   python spike/fold.py stereo [A|B|C]       # same, plus the stereo head window
 """
+import json
 import os
 import sys
 import time
+from pathlib import Path
 
 import mujoco
 import numpy as np
 
 import towel as T
 
-if os.environ.get("TIPS"):  # flat replacement fingertips (fingertips.py) instead of the stock jaw tips
+TIPS = bool(os.environ.get("TIPS"))
+if TIPS:  # flat replacement fingertips (fingertips.py) instead of the stock jaw tips
     import fingertips as FT  # noqa: E402
     T.ARM_MOD = FT.add_fingertips
 FINE = bool(os.environ.get("FINE"))  # 31x31 towel, 1 mm contact radius: the 15x15 one is a 6 mm mat to thin pads
@@ -279,10 +282,24 @@ def cmd_sweep(n, strategy, cloths=tuple(CLOTHS)):
     rng = np.random.default_rng(0)
     dxs = [rng.uniform(-0.01, 0.01) for _ in range(n)]
     os.environ["OMP_NUM_THREADS"] = "1"  # workers inherit it; numpy threads only fight the sim for cores
-    with Pool(4) as pool:  # 4 physical cores (i7-1165G7); more processes only slow each one
-        out = pool.map(_sweep_one, [(strategy, c, dx) for c in cloths for dx in dxs])
+    # each finished trial is appended at once, and a re-run skips trials already in the log (PC restarts, Colab
+    # disconnects). Set SWEEP_LOG to keep runs apart, e.g. on Google Drive.
+    log = Path(os.environ.get("SWEEP_LOG") or T.OUT / f"sweep_{strategy}{'_tips' if TIPS else ''}{'_fine' if FINE else ''}.jsonl")
+    done = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    out = [(r["cloth"], r["dx"], r) for r in done]
+    todo = [(strategy, c, dx) for c in cloths for dx in dxs
+            if not any(r["cloth"] == c and abs(r["dx"] - dx) < 1e-12 for r in done)]
+    print(f"{log}: {len(done)} done, {len(todo)} to run", flush=True)
+    log.parent.mkdir(parents=True, exist_ok=True)
+    workers = int(os.environ.get("WORKERS", 4))  # 4 physical cores (i7-1165G7); more processes only slow each one
+    with Pool(workers) as pool, log.open("a") as f:
+        for cloth, dx, r in pool.imap_unordered(_sweep_one, todo):
+            f.write(json.dumps({"cloth": cloth, "dx": dx, **r}, default=float) + "\n")
+            f.flush()
+            print(f"  {cloth} dx {dx * 100:+.1f}: {'SUCCESS' if r.get('success') else 'folded' if r.get('folded') else r.get('reason', 'fail')}", flush=True)
+            out.append((cloth, dx, r))
     for cloth in cloths:
-        rows = [(dx, r) for c, dx, r in out if c == cloth]
+        rows = [(dx, r) for c, dx, r in out if c == cloth and any(abs(dx - d) < 1e-12 for d in dxs)]
         verdicts = ["S" if r.get("success") else "f" if r.get("folded") else "." for _, r in sorted(rows, key=lambda t: t[0])]
         ok = [r for _, r in rows if r["ok"]]
         print(f"{strategy} {cloth:5}: success {sum(r['success'] for r in ok)}/{n}, folded {sum(r['folded'] for r in ok)}/{n}, "
