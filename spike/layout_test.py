@@ -9,7 +9,6 @@ import numpy as np
 
 import towel as T
 
-N = 120_000                      # random joint samples per design
 TILT = np.cos(np.radians(30))    # fingers within 30 deg of straight down
 CELL = 0.03                      # towel grid, 3 cm cells
 # arm model, its fingertip site, and the shoulder servo's stall torque. SO-101: STS3215 at 7.4 V (12 V: ~2.9 N.m);
@@ -33,34 +32,76 @@ def arm_model(s):
     return spec.compile()
 
 
+def ik(m, d, site, target, down, q0, iters=150, w=0.1):
+    """Damped least squares: fingertip site at target with its x axis (the fingers) along down, inside joint limits.
+    Model frame. Returns q (first nj joints) or None."""
+    nj = len(q0)
+    lo, hi = m.jnt_range[:nj, 0], m.jnt_range[:nj, 1]
+    q = q0.copy()
+    jp, jr = np.zeros((3, m.nv)), np.zeros((3, m.nv))
+    for _ in range(iters):
+        d.qpos[:nj] = q
+        mujoco.mj_kinematics(m, d)
+        mujoco.mj_comPos(m, d)
+        p, a = d.site_xpos[site], d.site_xmat[site][[0, 3, 6]]
+        ep = target - p
+        if np.linalg.norm(ep) < 0.004 and a @ down > TILT:
+            return q
+        mujoco.mj_jacSite(m, d, jp, jr, site)
+        ax = np.array([[0, -a[2], a[1]], [a[2], 0, -a[0]], [-a[1], a[0], 0]])
+        J = np.vstack([jp[:, :nj], -w * ax @ jr[:, :nj]])
+        # turn the fingers only while they're outside a 25 deg cone, so a tilt the test accepts doesn't pull the tip away
+        e = np.concatenate([ep, w * (down - a) * (a @ down < np.cos(np.radians(25)))])
+        q = np.clip(q + J.T @ np.linalg.solve(J @ J.T + 1e-4 * np.eye(6), e), lo, hi)
+    return None
+
+
+def coverage(m, site, base, R, rng, nj=5, restarts=8, half=0.15):
+    """Fingers-down reach over the left arm's half of the towel, by IK per 3 cm cell: (fraction reached, median lift
+    near edge, median lift far edge). Lift = the highest the fingertip gets over the cell, pointing down (1 cm steps).
+    base and R place the model's origin in the world. Poses with any body origin below the board are rejected."""
+    d = mujoco.MjData(m)
+    lo, hi = m.jnt_range[:nj, 0], m.jnt_range[:nj, 1]
+    down = R.T @ [0, 0, -1.0]
+
+    def solve(pw, q_warm):
+        for k in range(restarts + (q_warm is not None)):
+            q0 = q_warm if (k == 0 and q_warm is not None) else rng.uniform(lo, hi)
+            q = ik(m, d, site, R.T @ (pw - base), down, q0)
+            if q is not None and (base[2] + (d.xpos[1:] @ R.T)[:, 2]).min() > -0.005:
+                return q
+        return None
+
+    # cloth square of side 2*half, near edge where the test towel's is (x = -0.17); the left arm's half of it
+    xs = np.arange(T.TOWEL_X - 0.15, T.TOWEL_X - 0.15 + 2 * half + 1e-9, CELL)
+    ys = np.arange(0.0, half + 1e-9, CELL)
+    lift = np.zeros((len(xs), len(ys)))
+    reach = np.zeros_like(lift, bool)
+    for (i, x), (j, y) in itertools.product(enumerate(xs), enumerate(ys)):
+        q = solve(np.array([x, y, 0.01]), None)
+        if q is None:
+            continue
+        reach[i, j] = True
+        z_ok, z_bad = 0.01, 0.9
+        while z_bad - z_ok > 0.01:  # highest fingers-down pose over the cell (assumes one height interval)
+            z = (z_ok + z_bad) / 2
+            q2 = solve(np.array([x, y, z]), q)
+            z_ok, z_bad, q = (z, z_bad, q2) if q2 is not None else (z_ok, z, q)
+        lift[i, j] = z_ok
+    return reach.mean(), np.median(lift[:2][reach[:2]]) if reach[:2].any() else 0, \
+        np.median(lift[-2:][reach[-2:]]) if reach[-2:].any() else 0
+
+
 def design(h, pitch_deg, s, rng, hang=False):
     m = arm_model(s)
     d = mujoco.MjData(m)
-    site = m.site(SITE).id
     lo, hi = m.jnt_range[:5, 0], m.jnt_range[:5, 1]
     # base frame in the world: at (ARM_X, ARM_Y, h), pitched forward about y (positive = tipping toward +x, the board)
     c, sn = np.cos(np.radians(pitch_deg)), np.sin(np.radians(pitch_deg))
     R = np.array([[c, 0, sn], [0, 1, 0], [-sn, 0, c]])
     if hang:  # upside down under a bar (rolled 180 deg about x), still facing +x
         R = R @ np.diag([1.0, -1.0, -1.0])
-    base = np.array([T.ARM_X, T.ARM_Y, h])
-    xs = np.arange(T.TOWEL_X - 0.15, T.TOWEL_X + 0.15 + 1e-9, CELL)
-    ys = np.arange(0.0, 0.15 + 1e-9, CELL)  # the left arm's half of the towel
-    low = np.full((len(xs), len(ys)), np.inf)
-    top = np.full((len(xs), len(ys)), -np.inf)
-    for q in rng.uniform(lo, hi, size=(N, 5)):
-        d.qpos[:5] = q
-        mujoco.mj_kinematics(m, d)
-        p = base + R @ d.site_xpos[site]
-        a = R @ d.site_xmat[site].reshape(3, 3)[:, 0]
-        if -a[2] < TILT or p[2] < 0:
-            continue
-        i, j = int(round((p[0] - xs[0]) / CELL)), int(round((p[1] - ys[0]) / CELL))
-        if 0 <= i < len(xs) and 0 <= j < len(ys):
-            low[i, j] = min(low[i, j], p[2])
-            top[i, j] = max(top[i, j], p[2])
-    reach = low < 0.02  # fingertip gets within 2 cm of the board here
-    lift = np.where(reach, top, 0)
+    cov, near, far = coverage(m, m.site(SITE).id, np.array([T.ARM_X, T.ARM_Y, h]), R, rng)
     # shoulder load: worst static gravity torque over shoulder_lift x elbow_flex, gravity turned into the arm's frame
     m.opt.gravity[:] = R.T @ [0, 0, -9.81]
     torque = 0
@@ -69,8 +110,7 @@ def design(h, pitch_deg, s, rng, hang=False):
         d.qpos[1], d.qpos[2] = q1, q2
         mujoco.mj_forward(m, d)
         torque = max(torque, abs(d.qfrc_bias[1]))
-    return reach.mean(), np.median(lift[:2][reach[:2]]) if reach[:2].any() else 0, \
-        np.median(lift[-2:][reach[-2:]]) if reach[-2:].any() else 0, torque
+    return cov, near, far, torque
 
 
 if __name__ == "__main__":
