@@ -23,7 +23,9 @@ TOWEL = 0.30  # side of the square towel, metres
 # the board's long axis runs left-right (y). A separate robot stand sits in front of it (-x), like a
 # person standing at the board: two arms at "shoulders" facing +x, and a head on a mast behind them.
 BOARD_H = 0.85  # board height above the floor
-ARM_X, ARM_Y = -0.20, 0.22  # arm bases: on the stand's shelf, just behind the board's near edge (x = -0.18)
+ARM_X, ARM_Y = -0.20, 0.22  # arm bases: on the stand's shelf. Their front 4.5 cm reaches over the board (edge x = -0.18)
+ARM_Z = 0.02  # stand option A (2026-12-25): bases on shelf pads 2 cm up, overhanging the board; moving the arms
+              # back onto their own stand instead lost the middle of the far edge (reach check, 2 of 28 points)
 TOWEL_X = -0.02  # towel centre; its far edge (x = 0.13) is near the arms' reach limit
 RIDGE_X = (-0.10, 0.02)  # x-span of the grasp-test ridge, under the left arm (+y side)
 NEAR_RIDGE_X = TOWEL_X - TOWEL / 2 + 0.025  # fold scene: ridge along the towel's near edge, 2.5 cm inboard
@@ -56,7 +58,11 @@ WORLD = """
          bottom of the image. The deep shelf below hides the mast's lower part. -->
     <geom class="prop" type="capsule" fromto="{stand_x} 0 -{board_h} {stand_x} 0 {mast_z}" size="0.02"/>
     <geom class="prop" type="capsule" fromto="{stand_x} 0 {mast_z} {head_x} 0 {mast_z}" size="0.01"/>
-    <geom class="prop" type="box" size="0.10 {shoulder} 0.01" pos="{shelf_x} 0 -0.011"/>
+    <!-- shelf: an 8 mm plate under the arm bases, 1 cm above the board. A bar behind the board's edge, and a pad under
+         each base reaching 5.5 cm over the board, outside the towel (|y| > 0.16). These collide, like the real part -->
+    <geom type="box" size="0.08 {shoulder} 0.004" pos="{shelf_x} 0 {shelf_z}" rgba=".35 .35 .38 1"/>
+    <geom type="box" size="0.06 0.06 0.004" pos="-0.185 {arm_y} {shelf_z}" rgba=".35 .35 .38 1"/>
+    <geom type="box" size="0.06 0.06 0.004" pos="-0.185 -{arm_y} {shelf_z}" rgba=".35 .35 .38 1"/>
     <!-- shortcut: a 1.5 cm ridge lifts one towel edge so the stock jaws can get under it.
          Picking cloth that lies fully flat is a separate open problem. -->
     <geom name="ridge" type="capsule" fromto="{ridge}" size="0.0075" rgba=".4 .4 .45 1"/>
@@ -123,7 +129,7 @@ def look_at_quat(eye, target):
 def build(n=15, passive=True, selfcollide="auto", friction=0.8, head="ego", ridge="test"):
     spec = mujoco.MjSpec.from_string(WORLD.format(
         n=n, sp=TOWEL / (n - 1), passive=str(passive).lower(), selfcollide=selfcollide, friction=friction,
-        board_h=BOARD_H, board_h_plus=BOARD_H - 0.01, stand_x=HEADS[head][0][0] - 0.24, head_x=HEADS[head][0][0] - 0.02, mast_z=HEADS[head][0][2] + 0.02, shelf_x=ARM_X - 0.05, shoulder=ARM_Y + 0.05,
+        board_h=BOARD_H, board_h_plus=BOARD_H - 0.01, stand_x=HEADS[head][0][0] - 0.24, head_x=HEADS[head][0][0] - 0.02, mast_z=HEADS[head][0][2] + 0.02, shelf_x=-0.27, shelf_z=ARM_Z - 0.006, arm_y=ARM_Y, shoulder=ARM_Y + 0.05,
         towel_x=TOWEL_X, ridge=RIDGES[ridge], dt=DT, **CLOTH))
     eye, target = HEADS[head]
     spec.body("head").pos, spec.body("head").quat = eye, look_at_quat(eye, target)
@@ -140,7 +146,7 @@ def build(n=15, passive=True, selfcollide="auto", friction=0.8, head="ego", ridg
         arm.delete(arm.body("camera_mount"))
         if ARM_MOD is not None:
             ARM_MOD(arm)
-        frame = spec.worldbody.add_frame(pos=[ARM_X, y, 0], quat=yaw_quat(yaw))
+        frame = spec.worldbody.add_frame(pos=[ARM_X, y, ARM_Z], quat=yaw_quat(yaw))
         frame.attach_body(arm.body("base"), prefix, "")
     m = spec.compile()
     d = mujoco.MjData(m)
