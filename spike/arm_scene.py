@@ -287,15 +287,33 @@ def fold_steps(v, yaw, lift=0.15):
             ("hands up", at(2, 0.12, 0.02), OPEN, 1.0)]
 
 
+FOLD_OK, DRIFT_OK, FOLDED = 0.03, 0.03, 0.08  # m: success = fold_err and drift under 3 cm; "folded" = fold_err < 8 cm
+
+
+def fold_pairs(v0, yaw):
+    """Every point of the near half and its mirror partner across the fold line (SoftGym's ClothFold measure),
+    from the settled towel: (near idx, partner idx, far-half idx). Points on the fold line pair with nobody."""
+    near, far, u, w = towel_frame(v0, yaw)
+    lu, lw = v0 @ u, v0 @ w
+    mid = (lu[near].mean() + lu[far].mean()) / 2
+    a, b = np.where(lu < mid - 0.005)[0], np.where(lu > mid + 0.005)[0]
+    mirror = np.stack([2 * mid - lu[a], lw[a]], axis=1)
+    partner = b[np.argmin(np.linalg.norm(mirror[:, None] - np.stack([lu[b], lw[b]], axis=1)[None], axis=2), axis=1)]
+    return a, partner, b
+
+
 def fold_score(v0, v, yaw):
-    """Folded = depth along the fold direction under 60% of the side. corner_err = the near corners' distance to
-    the far corners (fold.score's measure). Demo bar: folded and corners within 8 cm."""
+    """fold_err: mean xy gap between each near-half point and its mirror partner (0 = a perfect fold in half).
+    drift: mean xy slide of the far half, which should stay put. Success: both under 3 cm. corner_err and depth
+    are kept for older labels."""
+    a, partner, b = fold_pairs(v0, yaw)
+    fold_err = float(np.linalg.norm(v[a, :2] - v[partner, :2], axis=1).mean())
+    drift = float(np.linalg.norm(v[b, :2] - v0[b, :2], axis=1).mean())
     near, far, u, _ = towel_frame(v0, yaw)
     corner_err = float(np.linalg.norm(v[near[[0, -1]], :2] - v[far[[0, -1]], :2], axis=1).mean())
-    depth = float(np.ptp(v @ u))
-    folded = depth < 0.6 * GARMENT
-    return {"corner_err_cm": corner_err * 100, "depth_cm": depth * 100, "folded": folded,
-            "success": folded and corner_err < 0.08}
+    return {"fold_err_cm": fold_err * 100, "drift_cm": drift * 100, "corner_err_cm": corner_err * 100,
+            "depth_cm": float(np.ptp(v @ u)) * 100, "folded": fold_err < FOLDED,
+            "success": fold_err < FOLD_OK and drift < DRIFT_OK}
 
 
 def fold_episode(m, d, yaw=0.0, record=None, on_step=None):
@@ -304,6 +322,7 @@ def fold_episode(m, d, yaw=0.0, record=None, on_step=None):
     v0 = d.flexvert_xpos.copy()
     u = towel_frame(v0, yaw)[2]
     q = {s: d.ctrl[idx(m, s)[2]].copy() for s in "LR"}
+    released = False
     for label, targets, jaw, sec in fold_steps(v0, yaw):
         for s, t in targets.items():
             q_new = ik_aligned(t, q[s], s, u)
@@ -311,7 +330,11 @@ def fold_episode(m, d, yaw=0.0, record=None, on_step=None):
                 return {"ok": False, "reason": f"IK failed at '{label}' ({s} arm, {np.round(t, 2)})"}
             q[s] = q_new
         if not move(m, d, {s: (q[s], jaw) for s in "LR"}, sec, record):
-            return {"ok": False, "reason": f"unhealthy during '{label}': {why_unhealthy(m, d)}"}
+            reason = f"unhealthy during '{label}': {why_unhealthy(m, d)}"
+            if released and np.isfinite(d.flexvert_xpos).all():  # a dip after letting go: the fold is done, score it
+                return {"ok": True, "note": reason, **fold_score(v0, d.flexvert_xpos, yaw)}
+            return {"ok": False, "reason": reason}
+        released = released or jaw == OPEN and label == "release"
         hold(m, d, 0.3, record)
         if on_step:
             on_step(label)

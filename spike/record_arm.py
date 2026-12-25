@@ -112,8 +112,8 @@ def main():
         with open(root / "sim_labels.jsonl", "a") as fh:  # appended per episode, so a stopped run keeps its labels
             fh.write(json.dumps(label, default=float) + "\n")
         print(f"trial {i} towel dx {towel[0] * 100:+.1f} dy {towel[1] * 100:+.1f} cm yaw {towel[2]:+.1f}: "
-              f"progress {label['progress']}, corner err {res.get('corner_err_cm', float('nan')):.1f} cm, "
-              f"{len(rec.frames)} frames, {label['sim_render_s']:.0f} s  {res.get('reason', '')}", flush=True)
+              f"progress {label['progress']}, fold err {res.get('fold_err_cm', float('nan')):.1f} cm, drift {res.get('drift_cm', float('nan')):.1f} cm, "
+              f"{len(rec.frames)} frames, {label['sim_render_s']:.0f} s  {res.get('reason', res.get('note', ''))}", flush=True)
     ds.finalize()
     print(f"{len(labels)} episodes in {root}; success {sum(x['progress'] == 1 for x in labels)}/{args.n}")
 
