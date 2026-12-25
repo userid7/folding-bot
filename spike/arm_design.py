@@ -90,6 +90,17 @@ def jaws(name):
                 {g("box", PRINT, 0.012, size=[0.012, 0.004, 0.035], pos=[0, -0.004, -0.035])}
                 {g("box", PAD, 0.002, size=[0.011, 0.0015, 0.012], pos=[0, -0.0005, -0.058])}
               </body>'''
+    if FINGERS == "round":  # flat jaws with fully rounded tips (r 4 mm = half the finger), as a printed finger would be
+        return f'''<body name="{name}/jaw_a" pos="0 0 -0.024">{a}
+                {g("box", PRINT, 0.011, size=[0.012, 0.004, 0.033], pos=[0, 0.004, -0.033])}
+                {g("capsule", PRINT, 0.001, size=[0.004], fromto=[-0.012, 0.004, -0.066, 0.012, 0.004, -0.066])}
+                {g("box", PAD, 0.002, size=[0.011, 0.0015, 0.010], pos=[0, 0.0005, -0.054])}
+              </body>
+              <body name="{name}/jaw_b" pos="0 0 -0.024">{b}
+                {g("box", PRINT, 0.011, size=[0.012, 0.004, 0.033], pos=[0, -0.004, -0.033])}
+                {g("capsule", PRINT, 0.001, size=[0.004], fromto=[-0.012, -0.004, -0.066, 0.012, -0.004, -0.066])}
+                {g("box", PAD, 0.002, size=[0.011, 0.0015, 0.010], pos=[0, -0.0005, -0.054])}
+              </body>'''
     # Fingernail: a 2 cm wedge toe rides on the table and slides under the cloth; its leading edge is a
     # 2 mm-radius rod (rounded, like a filleted print), its top a 29 deg ramp. jaw_b ends in a fully rounded
     # rubber tip (r 4 mm = half the finger) that presses the cloth onto the ramp as the jaws close.
