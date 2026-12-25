@@ -12,7 +12,7 @@ middle, rotate or drag the garment). The arm doesn't need to reach every corner 
 
 | | value |
 |---|---|
-| shoulders | 55 cm above the table, 40 cm apart, 2 cm behind the table's front edge |
+| shoulders | 55 cm above the table, 40 cm apart, 3 cm over the table (front edge moved 5 cm under them on 2026-12-25, so a shifted or rotated 40 cm towel stays on the table) |
 | links | 30 cm j1 axis to elbow axis, 30 cm elbow axis to wrist-bend axis, about 9 cm wrist-roll horn face to fingertip |
 | j1 shoulder forward/back | -40 to +150 deg, NEMA17, 15:1 (two belt stages) |
 | j2 shoulder sideways | -10 to +90 deg, NEMA17, 15:1 |

@@ -195,6 +195,46 @@ def stand_parts(s):
     ])
 
 
+COVER = [0.95, 0.95, 0.93, 1]
+
+
+def _rgba(c):
+    return [float(x) for x in c.strip('"').split()]
+
+
+def shell(spec):
+    """Covered look, after the reference robot (JobToRob video): white housings over the shoulders, elbow and wrist,
+    the carbon tubes and the hand left bare. The motors, belts and pulleys stay in the model for their mass but go to
+    geom group 3, which cameras don't render. Covers are visual only: no mass, no collisions."""
+    hide_all, keep = (_rgba(c) for c in (SERVO, CARBON))
+    for b in spec.bodies:
+        side = b.name[0] if b.name[:2] in ("L/", "R/") or b.name in ("Lstand", "Rstand") else None
+        if side is None:
+            continue
+        part = b.name.split("/")[-1]
+        for gm in b.geoms:
+            rgba = list(gm.rgba)
+            if part in ("hand", "jaw_a", "jaw_b"):
+                if np.allclose(rgba, hide_all):
+                    gm.group = 3
+            elif not np.allclose(rgba, keep):
+                gm.group = 3
+        s = 1 if side == "L" else -1
+        covers = {
+            "stand": [("ellipsoid", [0.06, 0.05, 0.06], [-0.05, s * 0.035, 0.075])],
+            "j1": [("ellipsoid", [0.06, 0.07, 0.05], [-0.035, -s * 0.03, -0.045])],
+            "j2": [("box", [0.028, 0.032, 0.04], [0, 0, -0.035])],
+            "upper_arm": [("box", [0.04, 0.035, 0.03], [-0.015, 0, -0.035])],
+            "forearm": [("cylinder", [0.017, 0.03, 0], [0, 0, 0]), ("box", [0.028, 0.024, 0.022], [0, 0, -(L2 - 0.025)])],
+            "wrist": [("box", [0.022, 0.03, 0.03], [0, s * 0.005, -0.035])],
+        }.get(part.replace("Lstand", "stand").replace("Rstand", "stand"), [])
+        for kind, size, pos in covers:
+            gm = b.add_geom(type=getattr(mujoco.mjtGeom, f"mjGEOM_{kind.upper()}"), size=size, pos=pos, rgba=COVER,
+                            contype=0, conaffinity=0, mass=0)
+            if kind == "cylinder":  # the elbow cover lies along the elbow axis (y)
+                gm.quat = [0.7071068, 0.7071068, 0, 0]
+
+
 def actuators(name):
     """Position motors with each drive's torque: stepper holding x belt ratio, servo stall. Gains are illustrative."""
     rows = [("shoulder_flex", NEMA_NM * 15), ("shoulder_abduct", NEMA_NM * 15), ("upper_arm_twist", SERVO_NM),

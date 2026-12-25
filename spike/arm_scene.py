@@ -24,6 +24,7 @@ JOINTS = A.JOINTS
 OPEN, CLOSED = 0.035, 0.0         # jaw slide (each jaw): 7 cm span open, touching closed
 SPEED_LIMIT = np.radians([90, 90, 180, 135, 270, 270])  # deg/s per joint: belts slow the steppers (j1, j2)
 # cloth presets, guessed (not measured): contact radius (collision thickness = 2x), bending thickness, mass of 60x60 cm
+SHELL = True  # covered arm look for the cameras (arm_design.shell); the detailed parts stay for their mass
 STIFF_JAWS = True  # stiff cloth-jaw contact; MuJoCo defaults let cloth points sink 2-5 mm into the jaws and stick (journal 2026-12-25)
 
 MATERIALS = {
@@ -55,7 +56,7 @@ def build(n=None, material="thin", towel=(0.0, 0.0, 0.0)):
 <worldbody>
   <light pos="0.3 -0.5 1.6" dir="-0.2 0.3 -1" diffuse=".6 .6 .6"/>
   <geom type="plane" size="2 2 .1" pos="0 0 -0.75" rgba=".42 .4 .38 1" contype="0" conaffinity="0"/>
-  <geom name="table" type="box" size=".5 .5 .02" pos="{A.SX + 0.52} 0 -0.02" rgba=".72 .58 .4 1" friction="0.9"/>
+  <geom name="table" type="box" size=".5 .5 .02" pos="{A.SX + 0.47} 0 -0.02" rgba=".72 .58 .4 1" friction="0.9"/>
   <body name="eyes" pos="{" ".join(map(str, EYES[0]))}" quat="{" ".join(map(str, T.look_at_quat(*EYES)))}">
     <camera name="eye_left" pos="-0.0325 0 0" fovy="{FOVY}"/><camera name="eye_right" pos="0.0325 0 0" fovy="{FOVY}"/>
   </body>{world}
@@ -75,6 +76,8 @@ def build(n=None, material="thin", towel=(0.0, 0.0, 0.0)):
         if STIFF_JAWS and b.name[2:] in ("jaw_a", "jaw_b"):  # cloth can't sink into the jaws: 4 ms (2 steps), hard impedance
             for gm in b.geoms:
                 gm.solref, gm.solimp, gm.priority = [0.004, 1], [0.95, 0.99, 0.001, 0.5, 2], 1  # priority: jaw params win
+    if SHELL:
+        A.shell(spec)
     for gm in spec.worldbody.geoms:
         if gm.name in ("column", "bar", "head", "head_boom"):
             gm.contype = gm.conaffinity = 0
