@@ -3,6 +3,7 @@ The arms keep their detailed geometry for pictures; only the wrist, hand and jaw
 table and each other), which is all the cloth task needs and keeps the sim fast.
 
 Usage: arm_scene.py speed            ms per physics step while the garment settles
+       arm_scene.py fold [size] [thick|thin] [carry|middle]   both hands fold the garment in half
        arm_scene.py grasp [x y [z_down]] [thick]   left arm pinches the flat garment at (x, y) and lifts 15 cm; frames -> out/
 """
 import sys
@@ -30,7 +31,14 @@ MATERIALS = {
 EYES = ([A.SX - 0.08, 0.0, A.H + 0.24], [GX, 0.0, 0.0])  # head on the column top, looking at the garment centre
 
 
-def build(n=N, material="thin"):
+def set_garment(size):
+    """Garment side in m (default 0.60); keeps the near edge 5 cm in front of the shoulders and 2 cm vertex spacing."""
+    global GARMENT, GX, N
+    GARMENT, GX, N = size, A.SX + 0.05 + size / 2, int(round(size / 0.02)) + 1
+
+
+def build(n=None, material="thin"):
+    n = n or N
     mat = MATERIALS[material]
     world, tail = A.robot_xml()
     xml = f'''<mujoco model="arm_scene">
@@ -213,10 +221,94 @@ def cmd_grasp(x=A.SX + 0.08, y=0.12, z_down=0.003, material="thin"):
     print("saved", out)
 
 
+def fold_steps(strategy, y, lift):
+    """Waypoints (label, x, y, z, jaw, seconds) for the left hand; the right hand mirrors y.
+    carry: pinch the near edge 3 cm in, carry it over the fold line onto the far edge (mirror point).
+    middle: pinch the fold line, lift until both halves hang, lay them down moving toward the robot."""
+    near = GX - GARMENT / 2
+    if strategy == "carry":
+        g, place = near + 0.03, GX + GARMENT / 2 + 0.03  # overshoot: the hammock and bunching shorten the carried half
+        return [("above", g, y, 0.08, OPEN, 1.5), ("down", g, y, 0.003, OPEN, 1.0), ("pinch", g, y, 0.003, CLOSED, 1.0),
+                ("lift", g, y, 0.10, CLOSED, 1.0), ("over the fold line", GX, y, lift, CLOSED, 1.5),
+                ("onto the far edge", place, y, 0.04, CLOSED, 1.5), ("lower", place, y, 0.012, CLOSED, 0.8),
+                ("release", place, y, 0.012, OPEN, 0.8), ("slide off the edge", place + 0.03, y, 0.02, OPEN, 1.0),
+                ("hands up", place + 0.03, y, 0.12, OPEN, 1.0)]
+    return [("above", GX, y, 0.08, OPEN, 1.5), ("down", GX, y, 0.003, OPEN, 1.0), ("pinch", GX, y, 0.003, CLOSED, 1.0),
+            ("lift", GX, y, lift, CLOSED, 2.0), ("back + lower", GX - 0.18, y, 0.18, CLOSED, 1.5),
+            ("lay down", GX - 0.25, y, 0.01, CLOSED, 1.5), ("release", GX - 0.25, y, 0.01, OPEN, 0.8),
+            ("hands up", GX - 0.25, y, 0.12, OPEN, 1.0)]
+
+
+def cmd_fold(material="thick", strategy="carry"):
+    """Both hands fold the garment in half (see fold_steps); prints the fold score, saves frames to out/."""
+    from PIL import Image, ImageDraw  # noqa: PLC0415
+    m, d = build(material=material)
+    hold(m, d, 0.6)
+    v0 = d.flexvert_xpos.copy()
+    near, far = np.where(v0[:, 0] < v0[:, 0].min() + 0.005)[0], np.where(v0[:, 0] > v0[:, 0].max() - 0.005)[0]
+    near, far = near[np.argsort(v0[near, 1])], far[np.argsort(v0[far, 1])]  # paired by y
+    r = mujoco.Renderer(m, 360, 480)
+    cam = mujoco.MjvCamera()
+    cam.lookat[:], cam.distance, cam.azimuth, cam.elevation = [GX, 0, 0.08], 0.5 + GARMENT, 150, -35
+    frames = []
+
+    def snap(label):
+        r.update_scene(d, camera=cam)
+        im = Image.fromarray(r.render())
+        ImageDraw.Draw(im).text((8, 8), label, fill=(255, 255, 255))
+        frames.append(np.asarray(im))
+
+    y = GARMENT / 2 - 0.02  # 2 cm in from the corners
+    steps = fold_steps(strategy, y, 0.15 if strategy == "carry" else 0.30)
+    roll = np.radians(90)
+    snap("start")
+    q = {s: d.ctrl[idx(m, s)[2]].copy() for s in "LR"}
+    t0 = time.perf_counter()
+    for label, x, yy, z, jaw, sec in steps:
+        for s, sy in (("L", yy), ("R", -yy)):
+            q_new = ik([x, sy, z], q[s], s, roll=roll)
+            if q_new is None:
+                print(f"IK failed at '{label}' ({s} arm, x {x:.2f} z {z:.2f})")
+                return
+            q[s] = q_new
+        if not move(m, d, {s: (q[s], jaw) for s in "LR"}, sec):
+            print(f"unhealthy during '{label}': {why_unhealthy(m, d)}")
+            snap(f"{label} (unhealthy)")
+            break
+        hold(m, d, 0.3)
+        snap(label)
+        v = d.flexvert_xpos
+        print(f"  {label:20s} depth {(v[:, 0].max() - v[:, 0].min()) * 100:3.0f} cm, edge gap "
+              f"{np.linalg.norm(v[near, :2] - v[far, :2], axis=1).mean() * 100:4.1f} cm, jaw gap "
+              f"{2000 * d.qpos[m.joint('L/jaw_a').qposadr[0]]:.0f} mm", flush=True)
+    hold(m, d, 1.0)
+    v = d.flexvert_xpos
+    edge_gap = np.linalg.norm(v[near, :2] - v[far, :2], axis=1).mean()
+    corner_err = np.linalg.norm(v[near[[0, -1]], :2] - v[far[[0, -1]], :2], axis=1).mean()  # fold.score's measure
+    depth = v[:, 0].max() - v[:, 0].min()
+    folded = depth < 0.6 * GARMENT
+    print(f"{GARMENT * 100:.0f} cm {material}, {strategy}: sim {sum(s[5] + 0.3 for s in steps) + 1.6:.0f} s in "
+          f"{time.perf_counter() - t0:.0f} s wall; depth {depth * 100:.0f} cm (flat {GARMENT * 100:.0f}), "
+          f"corner err {corner_err * 100:.1f} cm, whole-edge gap {edge_gap * 100:.1f} cm -> "
+          f"{'SUCCESS' if folded and corner_err < 0.03 else 'folded' if folded else 'not folded'}")
+    snap("final")
+    r.close()
+    out = T.OUT / f"arm_scene_fold_{GARMENT * 100:.0f}_{material}_{strategy}.png"
+    frames += [np.zeros_like(frames[0])] * (-len(frames) % 4)
+    Image.fromarray(np.vstack([np.hstack(frames[i:i + 4]) for i in range(0, len(frames), 4)])).save(out)
+    print("saved", out)
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "speed"
     if cmd == "speed":
         cmd_speed()
+    elif cmd == "fold":  # fold [size_m] [thick|thin] [carry|middle]
+        sizes = [float(a) for a in sys.argv[2:] if a.replace(".", "").isdigit()]
+        if sizes:
+            set_garment(sizes[0])
+        cmd_fold(next((a for a in sys.argv[2:] if a in MATERIALS), "thick"),
+                 next((a for a in sys.argv[2:] if a in ("carry", "middle")), "carry"))
     elif cmd == "grasp":  # grasp [x y [z_down]] [thin|thick] [nail]
         if "nail" in sys.argv:
             A.FINGERS = "nail"

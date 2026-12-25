@@ -150,7 +150,7 @@ def arm(name, mirror=False):
           {tubes(-0.012, -(L2 - 0.03))}
           {g("box", PRINT, 0.02, size=[0.026, 0.02, 0.01], pos=[0, 0, -(L2 - 0.035)])}
           {g("box", SERVO, STS[1], size=[STS[0][0], STS[0][2], STS[0][1]], pos=[0, 0, -L2 + 0.012])}
-          <body name="{name}/wrist" pos="0 0 {-L2}">{j("wrist_flex", "y", "-80 80")}
+          <body name="{name}/wrist" pos="0 0 {-L2}">{j("wrist_flex", "y", "-110 80")}
             {g("box", PRINT, 0.015, size=[0.02, 0.026, 0.004], pos=[0, 0, -0.022])}
             {g("box", SERVO, STS[1], size=STS[0], pos=[0, Y(0.011), -0.0435])}
             <body name="{name}/hand" pos="0 0 -0.061">{j("wrist_roll", "z", "-90 90")}

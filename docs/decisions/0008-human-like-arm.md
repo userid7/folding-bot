@@ -18,7 +18,7 @@ middle, rotate or drag the garment). The arm doesn't need to reach every corner 
 | j2 shoulder sideways | -10 to +90 deg, NEMA17, 15:1 |
 | j3 upper-arm twist | -70 to +70 deg, STS3215 |
 | j4 elbow | 0 to +145 deg, STS3215, 2:1 belt |
-| j5 wrist bend | -80 to +80 deg, STS3215 |
+| j5 wrist bend | -110 to +80 deg, STS3215 (v1.1, was -80 to +80) |
 | j6 wrist roll | -90 to +90 deg, STS3215 |
 | gripper | parallel, 0 to 8 cm span, STS3215 (reports load) |
 
@@ -28,6 +28,10 @@ The geometry and masses are in `spike/arm_design.py` (`spike/models/arm_design.x
 
 - On a 60x60 cm garment the SO-101 on a riser reaches about half the cloth and misses the middle of the fold line.
   The custom arm reaches the whole fold line with 32 cm of lift (journal 2026-12-25).
+- v1.1 (2026-12-25): the detailed model (15.5 cm hand) lifted only 18 cm at the fold line with the wrist at
+  -80 to +80 deg; the layout model behind the 32 cm had a 12 cm hand. The wrist was the limit: bending 110 deg one
+  way restores 32 cm with no loss of reach (29 cm forward at table height), so the hand keeps its length. A
+  shorter hand trades reach for lift. CAD must give the wrist bracket that clearance.
 - A human-like arm makes human-like demonstrations and motions map more directly onto the robot. Its joint ranges
   are realistic, so the policy learns only motions the real arm can make.
 - A waist joint was rejected: it would carry about 1.9 kg at 26 cm, about 6 N.m.
