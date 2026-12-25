@@ -208,7 +208,7 @@ def cmd_grasp(x=A.SX + 0.08, y=0.12, z_down=0.003, material="thin"):
           f"highest vertex {v[:, 2].max() * 100:.1f} cm")
     r.close()
     T.OUT.mkdir(exist_ok=True)
-    out = T.OUT / f"arm_scene_grasp_{material}_z{z_down * 1000:.0f}.png"
+    out = T.OUT / f"arm_scene_grasp_{material}_z{z_down * 1000:.0f}{'_nail' if A.FINGERS == 'nail' else ''}.png"
     Image.fromarray(np.hstack(frames)).save(out)
     print("saved", out)
 
@@ -217,6 +217,8 @@ if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "speed"
     if cmd == "speed":
         cmd_speed()
-    elif cmd == "grasp":
-        nums = [float(a) for a in sys.argv[2:] if a not in MATERIALS]
+    elif cmd == "grasp":  # grasp [x y [z_down]] [thin|thick] [nail]
+        if "nail" in sys.argv:
+            A.FINGERS = "nail"
+        nums = [float(a) for a in sys.argv[2:] if a not in MATERIALS and a != "nail"]
         cmd_grasp(*nums, material=next((a for a in sys.argv[2:] if a in MATERIALS), "thin"))

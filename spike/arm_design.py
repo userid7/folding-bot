@@ -73,6 +73,41 @@ def encoder(pos, axis):
     return g("box", PCB, 0.003, False, size=size, pos=pos)
 
 
+FINGERS = "flat"  # "flat": two parallel pads; "nail": jaw_a has a fingernail toe, jaw_b a rounded rubber tip
+
+
+def jaws(name):
+    """The two gripper jaws (slides along y; 0 = closed). Finger bottoms sit at z -0.070, the tip site's plane."""
+    slide = '<joint name="{n}/{j}" type="slide" axis="0 {s} 0" range="0 0.04" damping="5"/>'
+    a = slide.format(n=name, j="jaw_a", s=1)
+    b = slide.format(n=name, j="jaw_b", s=-1)
+    if FINGERS == "flat":
+        return f'''<body name="{name}/jaw_a" pos="0 0 -0.024">{a}
+                {g("box", PRINT, 0.012, size=[0.012, 0.004, 0.035], pos=[0, 0.004, -0.035])}
+                {g("box", PAD, 0.002, size=[0.011, 0.0015, 0.012], pos=[0, 0.0005, -0.058])}
+              </body>
+              <body name="{name}/jaw_b" pos="0 0 -0.024">{b}
+                {g("box", PRINT, 0.012, size=[0.012, 0.004, 0.035], pos=[0, -0.004, -0.035])}
+                {g("box", PAD, 0.002, size=[0.011, 0.0015, 0.012], pos=[0, -0.0005, -0.058])}
+              </body>'''
+    # Fingernail: a 2 cm wedge toe rides on the table and slides under the cloth; its leading edge is a
+    # 2 mm-radius rod (rounded, like a filleted print), its top a 29 deg ramp. jaw_b ends in a fully rounded
+    # rubber tip (r 4 mm = half the finger) that presses the cloth onto the ramp as the jaws close.
+    toe_y, toe_z, heel_y, heel_z = -0.018, -0.068, 0.004, -0.056
+    ramp = np.hypot(heel_y - toe_y, heel_z - toe_z) / 2
+    tilt = np.degrees(np.arctan2(heel_z - toe_z, heel_y - toe_y))
+    return f'''<body name="{name}/jaw_a" pos="0 0 -0.024">{a}
+                {g("box", PRINT, 0.012, size=[0.012, 0.004, 0.035], pos=[0, 0.004, -0.035])}
+                {g("capsule", PRINT, 0.002, size=[0.002], fromto=[-0.011, toe_y, toe_z, 0.011, toe_y, toe_z])}
+                {g("box", PRINT, 0.003, size=[0.011, ramp, 0.0018], pos=[0, (toe_y + heel_y) / 2, (toe_z + heel_z) / 2], euler=[tilt, 0, 0])}
+                {g("box", PRINT, 0.002, size=[0.011, (heel_y - toe_y) / 2, 0.0015], pos=[0, (toe_y + heel_y) / 2, -0.0685])}
+              </body>
+              <body name="{name}/jaw_b" pos="0 0 -0.024">{b}
+                {g("box", PRINT, 0.010, size=[0.012, 0.004, 0.027], pos=[0, -0.004, -0.027])}
+                {g("capsule", PAD, 0.002, size=[0.004], fromto=[-0.011, -0.004, -0.054, 0.011, -0.004, -0.054])}
+              </body>'''
+
+
 def arm(name, mirror=False):
     """One arm in its shoulder frame (origin on the j1 axis). mirror: the right arm, a mirror image across y = 0."""
     s = -1 if mirror else 1
@@ -121,14 +156,7 @@ def arm(name, mirror=False):
             <body name="{name}/hand" pos="0 0 -0.061">{j("wrist_roll", "z", "-90 90")}
               {g("box", PRINT, 0.04, size=[0.022, 0.045, 0.012], pos=[0, 0, -0.012])}
               {g("box", SERVO, STS[1], size=[STS[0][1], STS[0][0], STS[0][2]], pos=[0.0, 0, 0.012 - 0.0])}
-              <body name="{name}/jaw_a" pos="0 0 -0.024"><joint name="{name}/jaw_a" type="slide" axis="0 1 0" range="0 0.04" damping="5"/>
-                {g("box", PRINT, 0.012, size=[0.012, 0.004, 0.035], pos=[0, 0.004, -0.035])}
-                {g("box", PAD, 0.002, size=[0.011, 0.0015, 0.012], pos=[0, 0.0005, -0.058])}
-              </body>
-              <body name="{name}/jaw_b" pos="0 0 -0.024"><joint name="{name}/jaw_b" type="slide" axis="0 -1 0" range="0 0.04" damping="5"/>
-                {g("box", PRINT, 0.012, size=[0.012, 0.004, 0.035], pos=[0, -0.004, -0.035])}
-                {g("box", PAD, 0.002, size=[0.011, 0.0015, 0.012], pos=[0, -0.0005, -0.058])}
-              </body>
+              {jaws(name)}
               <site name="{name}/tip" pos="0 0 -0.094" xyaxes="0 0 -1 0 1 0" size="0.004" group="4"/>  <!-- x axis = finger direction -->
             </body>
           </body>
