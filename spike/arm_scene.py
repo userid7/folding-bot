@@ -50,7 +50,7 @@ def build(n=None, material="thin", towel=(0.0, 0.0, 0.0)):
     world, tail = A.robot_xml()
     xml = f'''<mujoco model="arm_scene">
 <compiler angle="degree" autolimits="true"/>
-<option timestep="{T.DT}" integrator="discrete" solver="Newton" cone="elliptic" impratio="10"/>
+<option timestep="{T.DT}" integrator="discrete" solver="Newton" cone="elliptic" impratio="10" tolerance="1e-5" iterations="20"/>
 <size memory="300M"/>
 <visual><global offwidth="1280" offheight="960"/><headlight diffuse=".55 .55 .55" ambient=".35 .35 .35"/></visual>
 <worldbody>
