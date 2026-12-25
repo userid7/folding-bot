@@ -40,12 +40,12 @@
         <geom type="box" rgba=".08 .1 .14 1" mass="0.055" size="0.0124 0.0175 0.0226" pos="-0.042 0.008 -0.04"/>
         <geom type="cylinder" rgba=".78 .8 .83 1" mass="0.005" fromto="-0.042 0.026 -0.04 -0.042 0.034 -0.04" size="0.0065"/>
         <geom type="capsule" rgba=".05 .05 .05 1" mass="0" contype="0" conaffinity="0" fromto="-0.048207 0.03 -0.041931 -0.012127 0.03 -0.17877" size="0.0012"/><geom type="capsule" rgba=".05 .05 .05 1" mass="0" contype="0" conaffinity="0" fromto="-0.035793 0.03 -0.038069 0.012127 0.03 -0.17123" size="0.0012"/>
-        <geom type="cylinder" rgba=".15 .15 .16 1" mass="0.00999" fromto="0 0 -0.05 0 0 -0.161" size="0.01"/>
+        <geom type="box" rgba=".15 .15 .16 1" mass="0.01776" size="0.01 0.005 0.0555" pos="0 0 -0.1055"/>
         <body name="L/forearm" pos="0 0 -0.175"><joint name="L/elbow" axis="0 -1 0" range="0 145" damping="0.5" armature="0.01"/>
           <geom type="cylinder" rgba=".93 .93 .9 1" mass="0.03" fromto="0 -0.025 0 0 0.028 0" size="0.014"/>
           <geom type="cylinder" rgba=".78 .8 .83 1" mass="0.015" fromto="0 0.026 0 0 0.034 0" size="0.0127"/>
           <geom type="box" rgba=".1 .5 .2 1" mass="0.003" contype="0" conaffinity="0" size="0.0115 0.0008 0.0115" pos="0 -0.028 0"/>
-          <geom type="cylinder" rgba=".15 .15 .16 1" mass="0.02322" fromto="0 0 -0.012 0 0 -0.27" size="0.01"/>
+          <geom type="box" rgba=".15 .15 .16 1" mass="0.04128" size="0.01 0.005 0.129" pos="0 0 -0.141"/>
           <geom type="box" rgba=".93 .93 .9 1" mass="0.02" size="0.026 0.02 0.01" pos="0 0 -0.265"/>
           <geom type="box" rgba=".08 .1 .14 1" mass="0.055" size="0.0124 0.0175 0.0226" pos="0 0 -0.288"/>
           <body name="L/wrist" pos="0 0 -0.3"><joint name="L/wrist_flex" axis="0 -1 0" range="-110 80" damping="0.5" armature="0.01"/>
@@ -95,12 +95,12 @@
         <geom type="box" rgba=".08 .1 .14 1" mass="0.055" size="0.0124 0.0175 0.0226" pos="-0.042 -0.008 -0.04"/>
         <geom type="cylinder" rgba=".78 .8 .83 1" mass="0.005" fromto="-0.042 -0.034 -0.04 -0.042 -0.026 -0.04" size="0.0065"/>
         <geom type="capsule" rgba=".05 .05 .05 1" mass="0" contype="0" conaffinity="0" fromto="-0.048207 -0.03 -0.041931 -0.012127 -0.03 -0.17877" size="0.0012"/><geom type="capsule" rgba=".05 .05 .05 1" mass="0" contype="0" conaffinity="0" fromto="-0.035793 -0.03 -0.038069 0.012127 -0.03 -0.17123" size="0.0012"/>
-        <geom type="cylinder" rgba=".15 .15 .16 1" mass="0.00999" fromto="0 0 -0.05 0 0 -0.161" size="0.01"/>
+        <geom type="box" rgba=".15 .15 .16 1" mass="0.01776" size="0.01 0.005 0.0555" pos="0 0 -0.1055"/>
         <body name="R/forearm" pos="0 0 -0.175"><joint name="R/elbow" axis="0 -1 0" range="0 145" damping="0.5" armature="0.01"/>
           <geom type="cylinder" rgba=".93 .93 .9 1" mass="0.03" fromto="0 0.025 0 0 -0.028 0" size="0.014"/>
           <geom type="cylinder" rgba=".78 .8 .83 1" mass="0.015" fromto="0 -0.034 0 0 -0.026 0" size="0.0127"/>
           <geom type="box" rgba=".1 .5 .2 1" mass="0.003" contype="0" conaffinity="0" size="0.0115 0.0008 0.0115" pos="0 0.028 0"/>
-          <geom type="cylinder" rgba=".15 .15 .16 1" mass="0.02322" fromto="0 0 -0.012 0 0 -0.27" size="0.01"/>
+          <geom type="box" rgba=".15 .15 .16 1" mass="0.04128" size="0.01 0.005 0.129" pos="0 0 -0.141"/>
           <geom type="box" rgba=".93 .93 .9 1" mass="0.02" size="0.026 0.02 0.01" pos="0 0 -0.265"/>
           <geom type="box" rgba=".08 .1 .14 1" mass="0.055" size="0.0124 0.0175 0.0226" pos="0 0 -0.288"/>
           <body name="R/wrist" pos="0 0 -0.3"><joint name="R/wrist_flex" axis="0 -1 0" range="-110 80" damping="0.5" armature="0.01"/>

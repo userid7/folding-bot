@@ -29,7 +29,7 @@ PRINT, NEMA, SERVO, ALU, BELT, CARBON, PCB, PAD = (
 NEMA17 = (0.0212, 0.020, 0.0212), 0.28   # 42.3 x 40 x 42.3 mm body (axis along the middle number), 0.45 N.m holding
 STS = (0.0124, 0.0226, 0.0175), 0.055    # 24.7 x 45.2 x 35 mm, horn on the 35 mm face, near one end of the 45 mm
 R20, R40, R60, R100 = 0.0065, 0.0127, 0.019, 0.0318   # GT2 pulley pitch radii: 20, 40, 60, 100 teeth
-TUBE_R, TUBE_KG_M = 0.010, 0.09          # 20 mm OD carbon tube, ~1 mm wall
+TUBE, TUBE_KG_M = (0.010, 0.005), 0.16   # 20 x 10 mm aluminium rectangular tube, 1 mm wall (half sizes: x, y)
 NEMA_NM, SERVO_NM = 0.45, 2.9            # stepper holding torque; STS3215 12 V stall torque
 
 
@@ -64,9 +64,9 @@ def belt(c1, r1, c2, r2, axis):
 
 
 def tubes(z0, z1):
-    """One carbon tube on the link's axis from z0 to z1 (local): a single stick, as the user wants the arm to look
-    (it also resists twist better than the twin 10 mm tubes it replaced, for about 9 g more per link)."""
-    return g("cylinder", CARBON, TUBE_KG_M * abs(z1 - z0), fromto=[0, 0, z0, 0, 0, z1], size=[TUBE_R])
+    """One rectangular aluminium tube on the link's axis from z0 to z1 (local), the user's choice: flat faces for
+    brackets, cheap. Its 20 mm side lies in the plane the shoulder and elbow bend in (x), where the load is."""
+    return g("box", CARBON, TUBE_KG_M * abs(z1 - z0), size=[*TUBE, abs(z1 - z0) / 2], pos=[0, 0, (z0 + z1) / 2])
 
 
 def encoder(pos, axis):
