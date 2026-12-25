@@ -26,7 +26,7 @@ def arm_model(s):
     return spec.compile()
 
 
-def design(h, pitch_deg, s, rng):
+def design(h, pitch_deg, s, rng, hang=False):
     m = arm_model(s)
     d = mujoco.MjData(m)
     site = m.site("gripperframe").id
@@ -34,6 +34,8 @@ def design(h, pitch_deg, s, rng):
     # base frame in the world: at (ARM_X, ARM_Y, h), pitched forward about y (positive = tipping toward +x, the board)
     c, sn = np.cos(np.radians(pitch_deg)), np.sin(np.radians(pitch_deg))
     R = np.array([[c, 0, sn], [0, 1, 0], [-sn, 0, c]])
+    if hang:  # upside down under a bar (rolled 180 deg about x), still facing +x
+        R = R @ np.diag([1.0, -1.0, -1.0])
     base = np.array([T.ARM_X, T.ARM_Y, h])
     xs = np.arange(T.TOWEL_X - 0.15, T.TOWEL_X + 0.15 + 1e-9, CELL)
     ys = np.arange(0.0, 0.15 + 1e-9, CELL)  # the left arm's half of the towel
@@ -52,7 +54,8 @@ def design(h, pitch_deg, s, rng):
             top[i, j] = max(top[i, j], p[2])
     reach = low < 0.02  # fingertip gets within 2 cm of the board here
     lift = np.where(reach, top, 0)
-    # shoulder load: worst static gravity torque over shoulder_lift x elbow_flex (pitch only shifts which pose it is)
+    # shoulder load: worst static gravity torque over shoulder_lift x elbow_flex, gravity turned into the arm's frame
+    m.opt.gravity[:] = R.T @ [0, 0, -9.81]
     torque = 0
     for q1, q2 in itertools.product(np.linspace(lo[1], hi[1], 25), np.linspace(lo[2], hi[2], 25)):
         d.qpos[:] = 0
@@ -64,9 +67,15 @@ def design(h, pitch_deg, s, rng):
 
 
 if __name__ == "__main__":
+    import sys
     rng = np.random.default_rng(0)
-    print(f"{'base height':>11} {'tilt':>5} {'links':>5} | {'towel reached':>13} {'lift, near edge':>15} {'lift, far edge':>14} | shoulder load")
-    for h, pitch, s in itertools.product((0.0, 0.15, 0.25, 0.35), (0, 45), (1.0, 1.3, 1.5)):
-        cov, near, far, tq = design(h, pitch, s, rng)
-        print(f"{h * 100:9.0f} cm {pitch:4d}° {s:5.1f} | {cov * 100:12.0f}% {near * 100:12.0f} cm {far * 100:11.0f} cm | "
-              f"{tq:.2f} N.m ({tq / SERVO_NM * 100:.0f}% of servo)", flush=True)
+    if "hang" in sys.argv[1:]:  # arms hanging from an overhead bar, base h above the board
+        designs = [(h, 0, s, True) for h, s in itertools.product((0.30, 0.40, 0.50, 0.60), (1.0, 1.3))]
+    else:
+        designs = [(h, p, s, False) for h, p, s in itertools.product((0.0, 0.15, 0.25, 0.35), (0, 45), (1.0, 1.3, 1.5))]
+    print(f"{'mount':>7} {'base height':>11} {'tilt':>5} {'links':>5} | {'towel reached':>13} {'lift, near edge':>15} "
+          f"{'lift, far edge':>14} | shoulder load")
+    for h, pitch, s, hang in designs:
+        cov, near, far, tq = design(h, pitch, s, rng, hang)
+        print(f"{'hanging' if hang else 'upright':>7} {h * 100:8.0f} cm {pitch:4d}° {s:5.1f} | {cov * 100:12.0f}% "
+              f"{near * 100:12.0f} cm {far * 100:11.0f} cm | {tq:.2f} N.m ({tq / SERVO_NM * 100:.0f}% of servo)", flush=True)
