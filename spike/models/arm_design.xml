@@ -61,7 +61,7 @@
                 <geom type="box" rgba=".93 .93 .9 1" mass="0.012" size="0.012 0.004 0.035" pos="0 -0.004 -0.035"/>
                 <geom type="box" rgba="1 .45 .1 1" mass="0.002" size="0.011 0.0015 0.012" pos="0 -0.0005 -0.058"/>
               </body>
-              <site name="L/tip" pos="0 0 -0.094" size="0.004" group="4"/>
+              <site name="L/tip" pos="0 0 -0.094" xyaxes="0 0 -1 0 1 0" size="0.004" group="4"/>  <!-- x axis = finger direction -->
             </body>
           </body>
         </body>
@@ -116,7 +116,7 @@
                 <geom type="box" rgba=".93 .93 .9 1" mass="0.012" size="0.012 0.004 0.035" pos="0 -0.004 -0.035"/>
                 <geom type="box" rgba="1 .45 .1 1" mass="0.002" size="0.011 0.0015 0.012" pos="0 -0.0005 -0.058"/>
               </body>
-              <site name="R/tip" pos="0 0 -0.094" size="0.004" group="4"/>
+              <site name="R/tip" pos="0 0 -0.094" xyaxes="0 0 -1 0 1 0" size="0.004" group="4"/>  <!-- x axis = finger direction -->
             </body>
           </body>
         </body>

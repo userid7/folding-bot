@@ -1,0 +1,222 @@
+"""Cloth scene with the human-like arms (decision 0008): table, 60x60 cm garment, stand, stereo head, two arms.
+The arms keep their detailed geometry for pictures; only the wrist, hand and jaws collide (with the cloth, the
+table and each other), which is all the cloth task needs and keeps the sim fast.
+
+Usage: arm_scene.py speed            ms per physics step while the garment settles
+       arm_scene.py grasp [x y [z_down]] [thick]   left arm pinches the flat garment at (x, y) and lifts 15 cm; frames -> out/
+"""
+import sys
+import time
+
+import mujoco
+import numpy as np
+
+import arm_design as A
+import layout_test as LT
+import towel as T
+
+GARMENT = 0.60                    # square side, m
+GX = A.SX + 0.05 + GARMENT / 2    # garment centre: near edge 5 cm in front of the shoulders
+N = 31                            # vertices per side: 2 cm spacing
+COLLIDE = ("wrist", "hand", "jaw_a", "jaw_b")
+JOINTS = A.JOINTS
+OPEN, CLOSED = 0.035, 0.0         # jaw slide (each jaw): 7 cm span open, touching closed
+SPEED_LIMIT = np.radians([90, 90, 180, 135, 270, 270])  # deg/s per joint: belts slow the steppers (j1, j2)
+# cloth presets, guessed (not measured): contact radius (collision thickness = 2x), bending thickness, mass of 60x60 cm
+MATERIALS = {
+    "thin": {"radius": 0.002, "thickness": T.CLOTH["thickness"], "mass": 0.15},   # shirt-like
+    "thick": {"radius": 0.003, "thickness": 0.004, "mass": 0.20},                 # bath towel: ~6 mm, ~550 g/m2
+}
+EYES = ([A.SX - 0.08, 0.0, A.H + 0.24], [GX, 0.0, 0.0])  # head on the column top, looking at the garment centre
+
+
+def build(n=N, material="thin"):
+    mat = MATERIALS[material]
+    world, tail = A.robot_xml()
+    xml = f'''<mujoco model="arm_scene">
+<compiler angle="degree" autolimits="true"/>
+<option timestep="{T.DT}" integrator="discrete" solver="Newton" cone="elliptic" impratio="10"/>
+<size memory="300M"/>
+<visual><global offwidth="1280" offheight="960"/><headlight diffuse=".55 .55 .55" ambient=".35 .35 .35"/></visual>
+<worldbody>
+  <light pos="0.3 -0.5 1.6" dir="-0.2 0.3 -1" diffuse=".6 .6 .6"/>
+  <geom type="plane" size="2 2 .1" pos="0 0 -0.75" rgba=".42 .4 .38 1" contype="0" conaffinity="0"/>
+  <geom name="table" type="box" size=".5 .5 .02" pos="{A.SX + 0.52} 0 -0.02" rgba=".72 .58 .4 1" friction="0.9"/>
+  <body name="eyes" pos="{" ".join(map(str, EYES[0]))}" quat="{" ".join(map(str, T.look_at_quat(*EYES)))}">
+    <camera name="eye_left" pos="-0.0325 0 0" fovy="90"/><camera name="eye_right" pos="0.0325 0 0" fovy="90"/>
+  </body>{world}
+  <flexcomp name="garment" type="grid" dim="2" count="{n} {n} 1" spacing="{GARMENT / (n - 1)} {GARMENT / (n - 1)} 0.01"
+            pos="{GX} 0 0.01" radius="{mat["radius"]}" mass="{mat["mass"]}" rgba=".25 .45 .8 1">
+    <contact selfcollide="auto" condim="3" friction="0.8"/>
+    <elasticity young="{T.CLOTH["young"]}" poisson="{T.CLOTH["poisson"]}" thickness="{mat["thickness"]}"
+                elastic2d="both" damping="{T.CLOTH["damping"]}"/>
+  </flexcomp>
+</worldbody>{tail}
+</mujoco>'''
+    spec = mujoco.MjSpec.from_string(xml)
+    for b in spec.bodies:  # only the hand end collides; the rest of the arm is for looks
+        if b.name[:2] in ("L/", "R/", "Ls", "Rs") and b.name[2:] not in COLLIDE:
+            for gm in b.geoms:
+                gm.contype = gm.conaffinity = 0
+    for gm in spec.worldbody.geoms:
+        if gm.name in ("column", "bar", "head"):
+            gm.contype = gm.conaffinity = 0
+    m = spec.compile()
+    d = mujoco.MjData(m)
+    for side in "LR":  # rest pose: arms hanging slightly forward, hands above the table, jaws open
+        d.qpos[idx(m, side)[0]] = d.ctrl[idx(m, side)[2]] = np.radians([20, 5, 0, 60, -80, 0])
+        d.ctrl[idx(m, side)[3]] = OPEN
+    mujoco.mj_forward(m, d)
+    return m, d
+
+
+def idx(m, side):
+    """qpos addresses, dof addresses, actuator ids of the 6 arm joints; the gripper actuator id."""
+    jn = [m.joint(f"{side}/{j}") for j in JOINTS]
+    return (np.array([j.qposadr[0] for j in jn]), np.array([j.dofadr[0] for j in jn]),
+            np.array([m.actuator(f"{side}/{j}").id for j in JOINTS]), m.actuator(f"{side}/gripper").id)
+
+
+_ARM = {}
+
+
+def ik(target, q_now, side="L", roll=None, restarts=12, seed=0):
+    """Joint angles (6) with the fingertip at target (world), fingers down; roll fixes wrist roll (jaw direction).
+    Solved on an arm-only model; the right arm is the left's mirror image, so it solves the mirrored target."""
+    if "m" not in _ARM:
+        _ARM["m"] = mujoco.MjModel.from_xml_string(
+            f'<mujoco><compiler angle="degree"/><worldbody><body pos="{A.SX} {A.SY} {A.H}">{A.arm("a")}</body>'
+            '</worldbody></mujoco>')
+        _ARM["d"] = mujoco.MjData(_ARM["m"])
+    m, d = _ARM["m"], _ARM["d"]
+    site = m.site("a/tip").id
+    t = np.array(target, float) * ([1, -1, 1] if side == "R" else 1)
+    lo, hi = m.jnt_range[:6, 0].copy(), m.jnt_range[:6, 1].copy()
+    if roll is not None:
+        lo[5] = hi[5] = roll
+    rng = np.random.default_rng(seed)
+    for k in range(restarts):
+        q0 = np.clip(q_now if k == 0 else rng.uniform(lo, hi), lo, hi)
+        q = LT.ik(m, d, site, t, np.array([0, 0, -1.0]), q0, iters=200)
+        if q is not None:
+            return q
+    return None
+
+
+def move(m, d, goals, seconds, record=None):
+    """Move arms to joint goals {side: (q6, jaw)} with a smooth (cosine) speed profile, slowed so no joint
+    exceeds SPEED_LIMIT. Returns False if the sim goes unhealthy."""
+    plans = []
+    for side, (q, jaw) in goals.items():
+        qa, _, act, gact = idx(m, side)
+        q0 = d.ctrl[act].copy()
+        seconds = max(seconds, (np.abs(q - q0) / SPEED_LIMIT).max() * np.pi / 2)  # cosine peak = pi/2 x mean speed
+        plans.append((act, gact, q0, np.asarray(q), d.ctrl[gact], jaw))
+    steps = int(seconds / m.opt.timestep)
+    for i in range(steps):
+        a = 0.5 - 0.5 * np.cos(np.pi * (i + 1) / steps)
+        for act, gact, q0, q1, j0, j1 in plans:
+            d.ctrl[act] = q0 + a * (q1 - q0)
+            d.ctrl[gact] = j0 + a * (j1 - j0)
+        mujoco.mj_step(m, d)
+        if record is not None:
+            record(m, d, i)
+        if not healthy(d):
+            return False
+    return True
+
+
+def hold(m, d, seconds, record=None):
+    for i in range(int(seconds / m.opt.timestep)):
+        mujoco.mj_step(m, d)
+        if record is not None:
+            record(m, d, i)
+
+
+def why_unhealthy(m, d):
+    v = d.flexvert_xpos
+    if not np.isfinite(d.qacc).all() or not np.isfinite(v).all():
+        return f"NaN/Inf at t={d.time:.2f} s"
+    k = int(np.argmin(v[:, 2]))
+    gact = m.actuator("L/gripper").id
+    return (f"cloth vertex {k} at z {v[k, 2] * 1000:.1f} mm (x {v[k, 0]:.3f}, y {v[k, 1]:.3f}), t={d.time:.2f} s; "
+            f"gripper load {d.actuator_force[gact]:.1f} N, jaw gap {2000 * d.qpos[m.joint('L/jaw_a').qposadr[0]]:.1f} mm, "
+            f"tip z {d.site_xpos[m.site('L/tip').id][2] * 1000:.0f} mm")
+
+
+def healthy(d):
+    v = d.flexvert_xpos
+    return bool(np.isfinite(d.qacc).all() and np.isfinite(v).all() and (v[:, 2] > -0.006).all())
+
+
+def cmd_speed():
+    m, d = build()
+    print(f"{m.nflexvert} cloth vertices, {m.ngeom} geoms, {m.nv} dofs")
+    mujoco.mj_step(m, d)
+    t0 = time.perf_counter()
+    for _ in range(250):
+        mujoco.mj_step(m, d)
+    dt = (time.perf_counter() - t0) / 250
+    print(f"{dt * 1000:.1f} ms per step = {T.DT / dt:.2f}x real time, healthy {healthy(d)}")
+
+
+def cmd_grasp(x=A.SX + 0.08, y=0.12, z_down=0.003, material="thin"):
+    """Pinch-and-slide on flat cloth: open jaws down to the table, close (the cloth bunches between the pads), lift."""
+    from PIL import Image, ImageDraw  # noqa: PLC0415
+    m, d = build(material=material)
+    hold(m, d, 0.6)  # garment settles flat
+    r = mujoco.Renderer(m, 360, 480)
+    cam = mujoco.MjvCamera()
+    cam.lookat[:], cam.distance, cam.azimuth, cam.elevation = [x, y, 0.05], 0.45, 150, -25
+    frames = []
+
+    def snap(label):
+        r.update_scene(d, camera=cam)
+        im = Image.fromarray(r.render())
+        ImageDraw.Draw(im).text((8, 8), label, fill=(255, 255, 255))
+        frames.append(np.asarray(im))
+
+    qa, _, act, gact = idx(m, "L")
+    snap("start")
+    roll = np.radians(90)  # jaws close along x (toward / away from the robot)
+    steps = [("above", 0.08, OPEN, 1.5), ("down to the table", z_down, OPEN, 1.0), ("close", z_down, CLOSED, 1.0),
+             ("lift 15 cm", 0.15, CLOSED, 1.5)]
+    q = d.ctrl[act].copy()
+    t0 = time.perf_counter()
+    for label, z, jaw, sec in steps:
+        q_new = ik([x, y, z], q, "L", roll=roll)
+        if q_new is None:
+            print(f"IK failed at '{label}'")
+            return
+        q = q_new
+        if not move(m, d, {"L": (q, jaw)}, sec):
+            print(f"unhealthy during '{label}': {why_unhealthy(m, d)}")
+            snap(f"{label} (unhealthy)")
+            break
+        hold(m, d, 0.3)
+        snap(label)
+    jaws = {m.body("L/jaw_a").id, m.body("L/jaw_b").id}
+    touching = sum(1 for c in d.contact[:d.ncon] if max(c.flex) >= 0
+                   and any(g >= 0 and m.geom_bodyid[g] in jaws for g in c.geom))
+    print(f"gripper load {d.actuator_force[gact]:.1f} N, jaw gap {2 * d.qpos[m.joint('L/jaw_a').qposadr[0]] * 1000:.1f} mm, "
+          f"{touching} cloth contacts on the jaws")
+    tip = d.site_xpos[m.site("L/tip").id]
+    v = d.flexvert_xpos
+    lifted = (v[:, 2] > 0.05).sum()
+    print(f"sim time {sum(s[3] + 0.3 for s in steps):.1f} s in {time.perf_counter() - t0:.0f} s wall; "
+          f"tip at z {tip[2] * 100:.1f} cm; {lifted} of {len(v)} cloth vertices above 5 cm; "
+          f"highest vertex {v[:, 2].max() * 100:.1f} cm")
+    r.close()
+    T.OUT.mkdir(exist_ok=True)
+    out = T.OUT / f"arm_scene_grasp_{material}_z{z_down * 1000:.0f}.png"
+    Image.fromarray(np.hstack(frames)).save(out)
+    print("saved", out)
+
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "speed"
+    if cmd == "speed":
+        cmd_speed()
+    elif cmd == "grasp":
+        nums = [float(a) for a in sys.argv[2:] if a not in MATERIALS]
+        cmd_grasp(*nums, material=next((a for a in sys.argv[2:] if a in MATERIALS), "thin"))

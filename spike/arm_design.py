@@ -129,7 +129,7 @@ def arm(name, mirror=False):
                 {g("box", PRINT, 0.012, size=[0.012, 0.004, 0.035], pos=[0, -0.004, -0.035])}
                 {g("box", PAD, 0.002, size=[0.011, 0.0015, 0.012], pos=[0, -0.0005, -0.058])}
               </body>
-              <site name="{name}/tip" pos="0 0 -0.094" size="0.004" group="4"/>
+              <site name="{name}/tip" pos="0 0 -0.094" xyaxes="0 0 -1 0 1 0" size="0.004" group="4"/>  <!-- x axis = finger direction -->
             </body>
           </body>
         </body>
@@ -161,15 +161,40 @@ def actuators(name):
             ("elbow", SERVO_NM * 2), ("wrist_flex", SERVO_NM), ("wrist_roll", SERVO_NM)]
     out = "".join(f'<position name="{name}/{j}" joint="{name}/{j}" kp="30" kv="1" forcerange="{-f} {f}" '
                   f'inheritrange="1"/>' for j, f in rows)
-    return out + f'<position name="{name}/gripper" joint="{name}/jaw_a" kp="200" forcerange="-20 20" inheritrange="1"/>'
+    # gripper: stiff position control capped at 20 N squeeze (STS3215 through a ~1 cm pinion could give far more);
+    # 200 N/m only squeezed 0.4 N on 2 mm of cloth and the cloth slipped out (2026-12-25)
+    return out + f'<position name="{name}/gripper" joint="{name}/jaw_a" kp="10000" kv="20" forcerange="-20 20" inheritrange="1"/>'
 
 
 WORK = " ".join(f"{np.radians(a):.4f}" for a in (30, 10, 0, 50, -80, 0))  # keyframes are radians: arm forward, hand down
 
 
-def model_xml():
+def robot_xml():
+    """The robot for any scene: (worldbody part: stand, head and both arms; sections after the worldbody)."""
     col_x = SX - 0.09
-    bar_z = H + 0.075
+    world = f'''
+  <!-- stand: 2040 aluminium column and shoulder bar, head with a stereo camera -->
+  <geom name="column" type="box" size=".02 .01 {(H + 0.95) / 2:.4f}" pos="{col_x} 0 {(H + 0.95) / 2 - 0.75:.4f}" rgba={ALU}/>
+  <geom name="bar" type="box" size=".01 {SY + 0.09} .02" pos="{SX - 0.06} 0 {H + 0.075}" rgba={ALU}/>
+  <geom name="head" type="box" size=".02 .06 .016" pos="{col_x + 0.01} 0 {H + 0.24}" rgba=".1 .1 .12 1"/>
+  <geom type="cylinder" fromto="{col_x + 0.03} .03 {H + 0.24} {col_x + 0.035} .03 {H + 0.24}" size=".007" rgba=".3 .3 .6 1"/>
+  <geom type="cylinder" fromto="{col_x + 0.03} -.03 {H + 0.24} {col_x + 0.035} -.03 {H + 0.24}" size=".007" rgba=".3 .3 .6 1"/>
+  <body name="L" pos="{SX} {SY} {H}">{arm("L")}</body>
+  <body name="R" pos="{SX} {-SY} {H}">{arm("R", mirror=True)}</body>
+  <body name="Lstand" pos="{SX} {SY} {H}">{stand_parts(1)}</body>
+  <body name="Rstand" pos="{SX} {-SY} {H}">{stand_parts(-1)}</body>'''
+    tail = f'''
+<contact>
+  <exclude body1="L/jaw_a" body2="L/jaw_b"/><exclude body1="R/jaw_a" body2="R/jaw_b"/>
+  <exclude body1="L/j1" body2="Lstand"/><exclude body1="R/j1" body2="Rstand"/>
+</contact>
+<equality><joint joint1="L/jaw_a" joint2="L/jaw_b"/><joint joint1="R/jaw_a" joint2="R/jaw_b"/></equality>
+<actuator>{actuators("L")}{actuators("R")}</actuator>'''
+    return world, tail
+
+
+def model_xml():
+    world, tail = robot_xml()
     return f'''<mujoco model="human_like_arms">
 <compiler angle="degree" autolimits="true"/>
 <option timestep="0.002"/>
@@ -178,24 +203,8 @@ def model_xml():
   <light pos="0.3 -0.5 1.6" dir="-0.2 0.3 -1" diffuse=".6 .6 .6"/>
   <geom type="plane" size="2 2 .1" pos="0 0 -0.75" rgba=".42 .4 .38 1"/>
   <geom name="table" type="box" size=".5 .5 .02" pos="{SX + 0.52} 0 -0.02" rgba=".72 .58 .4 1"/>
-  <geom name="garment" type="box" size=".3 .3 .001" pos="{SX + 0.35} 0 .001" rgba=".2 .4 .8 1" contype="0" conaffinity="0"/>
-  <!-- stand: 2040 aluminium column and shoulder bar, head with a stereo camera -->
-  <geom name="column" type="box" size=".02 .01 {(H + 0.95) / 2:.4f}" pos="{col_x} 0 {(H + 0.95) / 2 - 0.75:.4f}" rgba={ALU}/>
-  <geom name="bar" type="box" size=".01 {SY + 0.09} .02" pos="{SX - 0.06} 0 {bar_z}" rgba={ALU}/>
-  <geom name="head" type="box" size=".02 .06 .016" pos="{col_x + 0.01} 0 {H + 0.24}" rgba=".1 .1 .12 1"/>
-  <geom type="cylinder" fromto="{col_x + 0.03} .03 {H + 0.24} {col_x + 0.035} .03 {H + 0.24}" size=".007" rgba=".3 .3 .6 1"/>
-  <geom type="cylinder" fromto="{col_x + 0.03} -.03 {H + 0.24} {col_x + 0.035} -.03 {H + 0.24}" size=".007" rgba=".3 .3 .6 1"/>
-  <body name="L" pos="{SX} {SY} {H}">{arm("L")}</body>
-  <body name="R" pos="{SX} {-SY} {H}">{arm("R", mirror=True)}</body>
-  <body name="Lstand" pos="{SX} {SY} {H}">{stand_parts(1)}</body>
-  <body name="Rstand" pos="{SX} {-SY} {H}">{stand_parts(-1)}</body>
-</worldbody>
-<contact>
-  <exclude body1="L/jaw_a" body2="L/jaw_b"/><exclude body1="R/jaw_a" body2="R/jaw_b"/>
-  <exclude body1="L/j1" body2="Lstand"/><exclude body1="R/j1" body2="Rstand"/>
-</contact>
-<equality><joint joint1="L/jaw_a" joint2="L/jaw_b"/><joint joint1="R/jaw_a" joint2="R/jaw_b"/></equality>
-<actuator>{actuators("L")}{actuators("R")}</actuator>
+  <geom name="garment" type="box" size=".3 .3 .001" pos="{SX + 0.35} 0 .001" rgba=".2 .4 .8 1" contype="0" conaffinity="0"/>{world}
+</worldbody>{tail}
 <keyframe><key name="work" qpos="{WORK} 0.02 0.02 {WORK} 0.02 0.02" ctrl="{WORK} 0.02 {WORK} 0.02"/></keyframe>
 </mujoco>'''
 
